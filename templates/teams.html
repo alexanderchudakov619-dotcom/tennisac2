@@ -66,12 +66,22 @@
     <div class="teams-grid">
         <div class="team-panel">
             <h2>Coach a team</h2>
-            <p class="sub">Create a team, then give your players its code.</p>
+            {% if can(user, 'create_team') %}
+            <p class="sub">Create a team, then give your players its code. They join for free.</p>
             <form class="row-form" method="POST" action="{{ url_for('create_team') }}">
 {% if user.is_guest and user.name == 'Guest' %}<input name="display_name" placeholder="Your name (coach)" maxlength="60" required>{% endif %}
                 <input name="name" placeholder="Team name, e.g. Match Point Juniors" maxlength="80" required>
                 <button type="submit">Create</button>
             </form>
+            {% elif is_verified_coach(user) %}
+            <p class="sub">You're a verified coach. Subscribe to {{ PLANS.coach.name }} to create teams; your players join for free.</p>
+            <a class="open" href="{{ url_for('pricing') }}" style="color:var(--accent);font-weight:700;text-decoration:none">See the coach plan →</a>
+            {% elif user.coach_status == 'pending' %}
+            <p class="sub">Your coach application is being reviewed. Once you're verified you can subscribe and create teams.</p>
+            {% else %}
+            <p class="sub">Teams are for verified coaches. Get verified, then your players join your team for free.</p>
+            <a class="open" href="{{ url_for('coach_apply') }}" style="color:var(--accent);font-weight:700;text-decoration:none">Apply to be a verified coach →</a>
+            {% endif %}
             {% if coaching %}
             <ul class="team-list">
                 {% for t in coaching %}

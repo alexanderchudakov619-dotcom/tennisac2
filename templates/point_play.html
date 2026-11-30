@@ -50,6 +50,7 @@
       {% with messages = get_flashed_messages() %}
         {% if messages %}<div class="flash-msg" style="max-width:640px;margin:0 auto 22px">{{ messages[0] }}</div>{% endif %}
       {% endwith %}
+      {% if quota and quota.limit %}<p class="field-hint" style="text-align:center;margin:0 0 16px">{{ quota.left }} of {{ quota.limit }} free Point Play analyses left this month · <a href="{{ url_for('pricing') }}" style="color:var(--accent);font-weight:700">Go Ace for unlimited</a></p>{% endif %}
       <form action="/point-play" method="POST" enctype="multipart/form-data" id="uploadForm">
 
         <div class="field-group">

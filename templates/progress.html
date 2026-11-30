@@ -110,11 +110,11 @@
         {% if player.id != user.id %}
         <p class="eyebrow">{{ team.name }} · Coach View</p>
         <h1 class="results-title">{{ player.name }}</h1>
-        <p class="hero-desc">{% if player.utr %}UTR {{ player.utr }} · {% endif %}Every analysis {{ player.name.split()[0] }} has saved. Tick two to compare them.</p>
+        <p class="hero-desc">{% if player.utr %}UTR {{ player.utr }} · {% endif %}Every analysis {{ player.name.split()[0] }} has saved.{% if can(user, 'compare') %} Tick two to compare them.{% endif %}</p>
         {% else %}
         <p class="eyebrow">Your Development</p>
         <h1 class="results-title">My Progress</h1>
-        <p class="hero-desc">Track your saved shot analyses and watch your game improve over time. Tick two to compare them.</p>
+        <p class="hero-desc">Track your saved shot analyses and watch your game improve over time.{% if can(user, 'compare') %} Tick two to compare them.{% else %} <a href="{{ url_for('pricing') }}" style="color:var(--accent);font-weight:700;text-decoration:none">Go Ace</a> to compare before &amp; after.{% endif %}</p>
         {% if user.is_guest %}
         <p class="guest-note">Saved on this browser. <a href="/signup">Create a free account</a> to keep it on any device, or <a href="/login">sign in</a> to add it to your account.</p>
         {% endif %}
@@ -135,7 +135,7 @@
 
                     <div class="progress-score">{{ item['overall_score'] | round | int if item['overall_score'] is not none else '—' }}</div>
                     <span class="metric-score">{{ item['created_at'] | nicedate }}</span>
-                    <label class="cmp-pick"><input type="checkbox" value="{{ item['id'] }}" data-shot="{{ item['shot_type'] }}"> Compare</label>
+                    {% if can(user, 'compare') %}<label class="cmp-pick"><input type="checkbox" value="{{ item['id'] }}" data-shot="{{ item['shot_type'] }}"> Compare</label>{% else %}<a class="cmp-pick" href="{{ url_for('pricing') }}" title="Before & after compare is part of TennisAC Ace">🔒 Compare</a>{% endif %}
 
                     {% if item['scores'] %}
                         <ol class="phase-strip">

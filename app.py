@@ -3,6 +3,7 @@ import os
 import uuid
 import secrets
 import hashlib
+import hmac
 import json
 import traceback
 import threading
@@ -13,7 +14,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 import psycopg2
 from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadData
@@ -30,6 +31,8 @@ from analysis.point_analyzer import analyze_point_with_ai, describe_ball_physics
 from analysis.ball_physics import analyze_point_ball_physics, court_fully_visible
 from analysis.trajectory_viz import render_trajectory_svg
 from spam_review import review as review_spam, SIGNAL_LABELS
+from plans import (PLANS, PAID_FEATURES, FREE_LIMITS, PAYWALL, is_paid, is_verified_coach, has_coach_plan, can,
+                   monthly_limit, plan_name)
 
 app = Flask(__name__)
 # Signs the login cookie. If this leaks, anyone can forge a cookie and sign
@@ -70,6 +73,18 @@ TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY')
 FORM_LIMITS_PER_HOUR = {'signup': 25, 'forgot': 10}
 # Faster than a person can fill in the form after it loads.
 MIN_FORM_SECONDS = 2
+
+# Subscriptions go through Stripe's hosted checkout, so card details never
+# touch TennisAC. Until STRIPE_SECRET_KEY and a plan's price ids are set,
+# that plan's subscribe button says "Coming soon" and nothing is charged.
+STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY')
+STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET')
+STRIPE_PRICES = {
+    ('ace', 'monthly'): os.environ.get('STRIPE_PRICE_ACE_MONTHLY'),
+    ('ace', 'yearly'): os.environ.get('STRIPE_PRICE_ACE_YEARLY'),
+    ('coach', 'monthly'): os.environ.get('STRIPE_PRICE_COACH_MONTHLY'),
+    ('coach', 'yearly'): os.environ.get('STRIPE_PRICE_COACH_YEARLY'),
+}
 
 # Only this account can view the /admin/users page.
 ADMIN_EMAIL = 'alexanderchudakov619@gmail.com'
@@ -353,6 +368,45 @@ def init_db():
     # says whether the overall score was fair. scoring_version on each
     # analysis says which version of the rules produced it.
     db.execute('ALTER TABLE analysis_history ADD COLUMN IF NOT EXISTS scoring_version TEXT')
+
+    # Plans (see plans.py). plan is 'free', 'ace' or 'coach'; plan_status is
+    # Stripe's subscription status ('active' etc.), or 'active' for a plan
+    # the admin gave for free (plan_source 'gift').
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_status TEXT")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_source TEXT")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_interval TEXT")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at TIMESTAMP")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_cancels BOOLEAN NOT NULL DEFAULT FALSE")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT")
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT")
+    # Coach verification: NULL, 'pending', 'verified' or 'rejected'. Only a
+    # verified coach can buy the coach plan (and make teams).
+    db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS coach_status TEXT")
+    db.execute('''
+        CREATE TABLE IF NOT EXISTS coach_applications (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            full_name TEXT NOT NULL,
+            organization TEXT NOT NULL,
+            role TEXT,
+            certification TEXT,
+            link TEXT,
+            note TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            reviewed_at TIMESTAMP
+        )
+    ''')
+    # One row per coach chat reply, for the free plan's monthly allowance.
+    db.execute('''
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages (user_id, created_at)')
     db.execute('''
         CREATE TABLE IF NOT EXISTS coach_reviews (
             id SERIAL PRIMARY KEY,
@@ -565,7 +619,7 @@ def keep_signed_in():
 # Pages someone who hasn't agreed to the privacy policy can still reach.
 PRIVACY_EXEMPT = {'static', 'privacy', 'privacy_accept', 'logout', 'delete_account',
                   'forgot_password', 'reset_password', 'shared_card', 'log_share',
-                  'robots_txt', 'sitemap_xml', 'favicon'}
+                  'robots_txt', 'sitemap_xml', 'favicon', 'pricing', 'stripe_webhook'}
 
 @app.before_request
 def require_privacy_agreement():
@@ -669,9 +723,14 @@ def site_stats():
 @app.route('/')
 def index():
     user = get_current_user()
+    quota = None
+    if user:
+        db = get_db()
+        quota = allowance(db, user, 'analysis')
+        db.close()
     return render_template('index.html', user=user, trial=is_guest(user),
                            is_admin=bool(user) and user['email'] == ADMIN_EMAIL,
-                           stats=site_stats())
+                           stats=site_stats(), quota=quota)
 
 @app.route('/try', methods=['GET', 'POST'])
 def try_free():
@@ -939,8 +998,9 @@ def logout():
     session.clear()
     return redirect(url_for('index'))
 
-def save_profile(user_id):
+def save_profile(user):
     """Saves the profile form (setup and edit share it)."""
+    user_id = user['id']
     shot_order = ", ".join(f"{i}. {request.form.get(f'shot{i}', '')}" for i in range(1, 7))
     hand = request.form.get('dominant_hand')
     if hand not in ('Right', 'Left'):
@@ -948,6 +1008,8 @@ def save_profile(user_id):
     coach_style = request.form.get('coach_style')
     if coach_style not in COACHING_STYLES:
         coach_style = None  # the default, balanced coach
+    if not can(user, 'coach_style'):
+        coach_style = user['coach_style']  # picking a style is an Ace feature
     db = get_db()
     db.execute('''UPDATE users SET play_like=%s, utr=%s, player_type=%s, tactical_pref=%s,
                   racquet=%s, dominant_hand=%s, backhand_style=%s, best_shot=%s,
@@ -964,7 +1026,7 @@ def save_profile(user_id):
 def profile_setup():
     user = get_or_create_user()
     if request.method == 'POST':
-        save_profile(user['id'])
+        save_profile(user)
         return redirect(url_for('index'))
     saved_shots = parse_shot_order(user['shot_order'])
     return render_template('profile_setup.html', user=user, saved_shots=saved_shots, styles=COACHING_STYLES)
@@ -973,7 +1035,7 @@ def profile_setup():
 def profile_edit():
     user = get_or_create_user()
     if request.method == 'POST':
-        save_profile(user['id'])
+        save_profile(user)
         return redirect(url_for('index'))
     saved_shots = parse_shot_order(user['shot_order'])
     return render_template('profile_setup.html', user=user, edit=True, saved_shots=saved_shots, styles=COACHING_STYLES)
@@ -984,6 +1046,7 @@ def delete_account_data(db, user, visitor_ids):
     with them). Caller commits."""
     uid = user['id']
     visitor_ids = [v for v in visitor_ids if v]
+    cancel_subscription(user)
     cards = '(SELECT token FROM result_cards WHERE user_id = %s OR visitor_id = ANY(%s))'
     db.execute(f'DELETE FROM share_events WHERE token IN {cards}', (uid, visitor_ids))
     db.execute('DELETE FROM result_cards WHERE user_id = %s OR visitor_id = ANY(%s)', (uid, visitor_ids))
@@ -995,6 +1058,8 @@ def delete_account_data(db, user, visitor_ids):
     db.execute('DELETE FROM teams WHERE coach_id = %s', (uid,))  # members cascade
     db.execute('DELETE FROM trial_uses WHERE visitor_id = ANY(%s)', (visitor_ids,))
     db.execute('DELETE FROM password_resets WHERE user_id = %s', (uid,))
+    db.execute('DELETE FROM coach_applications WHERE user_id = %s', (uid,))
+    db.execute('DELETE FROM chat_messages WHERE user_id = %s', (uid,))
     db.execute('DELETE FROM users WHERE id = %s', (uid,))
 
 @app.route('/account/delete', methods=['GET', 'POST'])
@@ -1036,6 +1101,13 @@ def analyze():
     if file.filename == '' or not allowed_file(file.filename):
         return redirect(url_for('index'))
 
+    db = get_db()
+    quota = allowance(db, user, 'analysis')
+    db.close()
+    if quota['left'] == 0:
+        flash(out_of('analysis', quota['limit']))
+        return redirect(url_for('pricing'))
+
     ball_physics, fence_view = None, False
     started = time.time()
     timing = {}
@@ -1049,7 +1121,8 @@ def analyze():
         if not metrics.get('error'):
             try:
                 fence_view = court_fully_visible(filepath)
-                if fence_view:
+                # Ball speed and spin are an Ace feature (and double the work).
+                if fence_view and can(user, 'ball_physics'):
                     ball_physics = analyze_point_ball_physics(filepath, dominant_hand=user['dominant_hand'])
             except Exception:
                 print("[TennisAC] Ball physics failed on /analyze:\n" + traceback.format_exc())
@@ -1113,6 +1186,9 @@ def analyze():
         ball_physics=ball_physics,
         trajectory_svg=safe_trajectory_svg(ball_physics),
         pro_tips=pro_tips,
+        ball_locked=fence_view and not can(user, 'ball_physics'),
+        analyses_left=None if quota['left'] is None else quota['left'] - 1,
+        analyses_limit=quota['limit'],
     )
 
 @app.route('/point-play', methods=['GET', 'POST'])
@@ -1126,6 +1202,12 @@ def point_play():
         point_context = request.form.get('point_context', '').strip()
         if file.filename == '' or not allowed_file(file.filename):
             return redirect(url_for('point_play'))
+        db = get_db()
+        quota = allowance(db, user, 'point_play')
+        db.close()
+        if quota['left'] == 0:
+            flash(out_of('point_play', quota['limit']))
+            return redirect(url_for('pricing'))
         # Get motion data from video, plus real per-shot ball physics
         # (speed, depth, net clearance, spin, heaviness) tracked straight
         # off the pixels — both need the file before it's cleaned up.
@@ -1153,7 +1235,7 @@ def point_play():
             'tactical_pref': user['tactical_pref'], 'dominant_hand': user['dominant_hand'],
             'backhand_style': user['backhand_style'], 'best_shot': user['best_shot'],
             'point_length': user['point_length'], 'shot_order': user['shot_order'],
-            'coach_style': user['coach_style'],
+            'coach_style': user['coach_style'] if can(user, 'coach_style') else None,
         }
         # Run AI analysis
         analysis = analyze_point_with_ai(motion_metrics, point_result, point_context, profile, ball_physics=ball_physics)
@@ -1179,7 +1261,10 @@ def point_play():
                                user=user,
                                chat_play_id=play['id'],
                                pro_tips=pro_tips)
-    return render_template('point_play.html', user=user)
+    db = get_db()
+    quota = allowance(db, user, 'point_play')
+    db.close()
+    return render_template('point_play.html', user=user, quota=quota)
 
 def load_point_plays(user_id):
     db = get_db()
@@ -1243,7 +1328,7 @@ def point_play_chat(play_id):
     db.close()
     context = build_point_context(play['point_result'], play['point_context'], analysis,
                                   describe_ball_physics(ball_physics), chat_profile(user))
-    return run_chat(context + "\n\n" + pro_tips_text(pro_tips), 'point', user['coach_style'] if user else None)
+    return run_chat(context + "\n\n" + pro_tips_text(pro_tips), 'point', user)
 
 
 def load_history(user_id):
@@ -1310,6 +1395,9 @@ def compare():
     """Before/after: two analyses of the same player side by side, metric
     by metric, so the effect of working on a fix is visible."""
     user = get_or_create_user()
+    if not can(user, 'compare'):
+        flash('Before & after compare is part of TennisAC Ace.')
+        return redirect(url_for('pricing'))
     try:
         ids = [int(request.args['a']), int(request.args['b'])]
     except (KeyError, ValueError):
@@ -1362,6 +1450,12 @@ def teams():
 @app.route('/teams/create', methods=['POST'])
 def create_team():
     user = get_or_create_user()
+    if not can(user, 'create_team'):
+        if not is_verified_coach(user):
+            flash('Making a team is for verified coaches. Apply here and we will get back to you.')
+            return redirect(url_for('coach_apply'))
+        flash('Making teams is part of the TennisAC Coach plan. Your players join for free.')
+        return redirect(url_for('pricing'))
     name = request.form.get('name', '').strip()[:80]
     if not name:
         flash('Give your team a name.')
@@ -1466,6 +1560,285 @@ def remove_player(team_id, player_id):
         db.commit()
     db.close()
     return redirect(url_for('team_detail', team_id=team_id))
+
+# ── Plans & billing ───────────────────────────────────────────────────────
+
+USAGE_TABLES = {'analysis': 'analysis_history', 'point_play': 'point_play_history', 'chat': 'chat_messages'}
+USAGE_WORDS = {'analysis': 'shot analyses', 'point_play': 'Point Play analyses', 'chat': 'coach chat messages'}
+
+def used_this_month(db, user_id, kind):
+    return db.execute(
+        f"SELECT COUNT(*) AS n FROM {USAGE_TABLES[kind]} "
+        "WHERE user_id = %s AND created_at >= date_trunc('month', LOCALTIMESTAMP)", (user_id,)
+    ).fetchone()['n']
+
+def allowance(db, user, kind):
+    """What's left of this month's allowance: {'limit', 'used', 'left'};
+    limit and left are None on a paid plan."""
+    limit = monthly_limit(user, kind)
+    if limit is None:
+        return {'limit': None, 'used': None, 'left': None}
+    used = used_this_month(db, user['id'], kind)
+    return {'limit': limit, 'used': used, 'left': max(0, limit - used)}
+
+def out_of(kind, limit):
+    return (f"You've used all {limit} free {USAGE_WORDS[kind]} for this month. "
+            f"They reset on the 1st, or go Ace for unlimited.")
+
+app.jinja_env.globals.update(can=can, is_paid=is_paid, plan_name=plan_name, PLANS=PLANS, PAYWALL=PAYWALL,
+                             is_verified_coach=is_verified_coach, has_coach_plan=has_coach_plan)
+
+def payments_ready(plan):
+    return bool(STRIPE_SECRET_KEY and STRIPE_PRICES[(plan, 'monthly')] and STRIPE_PRICES[(plan, 'yearly')])
+
+def stripe_call(method, path, params=None):
+    """One Stripe API request (form-encoded, as Stripe expects). Nested
+    params use Stripe's bracket keys, e.g. 'line_items[0][price]'."""
+    data = urllib.parse.urlencode(params or {}).encode() if method == 'POST' else None
+    req = urllib.request.Request('https://api.stripe.com/v1/' + path, data=data, method=method,
+                                 headers={'Authorization': 'Bearer ' + STRIPE_SECRET_KEY})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read())
+
+def cancel_subscription(user):
+    """Stops billing right away (used when an account is deleted)."""
+    if not (STRIPE_SECRET_KEY and user.get('stripe_subscription_id')):
+        return
+    try:
+        stripe_call('DELETE', 'subscriptions/' + user['stripe_subscription_id'])
+    except Exception:
+        print("[TennisAC] Couldn't cancel Stripe subscription:\n" + traceback.format_exc(), flush=True)
+
+@app.route('/pricing')
+def pricing():
+    user = get_current_user()
+    usage = None
+    if user and not is_paid(user):
+        db = get_db()
+        usage = {k: allowance(db, user, k) for k in ('analysis', 'point_play', 'chat')}
+        db.close()
+    return render_template('pricing.html', user=user, usage=usage, features=PAID_FEATURES,
+                           ready={p: payments_ready(p) for p in ('ace', 'coach')})
+
+@app.route('/billing/checkout', methods=['POST'])
+def billing_checkout():
+    """Sends the player to Stripe's hosted checkout for a plan."""
+    user = get_current_user()
+    plan = request.form.get('plan')
+    interval = request.form.get('interval')
+    if not user or user['is_guest']:
+        flash('Create a free account first, then pick your plan. Everything you did as a guest comes with you.')
+        return redirect(url_for('signup', next=url_for('pricing')))
+    if (plan, interval) not in STRIPE_PRICES:
+        abort(400)
+    if plan == 'coach' and not is_verified_coach(user):
+        flash('The coach plan is for verified coaches. Apply below and we will get back to you.')
+        return redirect(url_for('coach_apply'))
+    if is_paid(user):
+        return redirect(url_for('account_plan'))
+    if not payments_ready(plan):
+        flash('Subscriptions are coming soon.')
+        return redirect(url_for('pricing'))
+    params = {
+        'mode': 'subscription',
+        'line_items[0][price]': STRIPE_PRICES[(plan, interval)],
+        'line_items[0][quantity]': 1,
+        'client_reference_id': str(user['id']),
+        'metadata[plan]': plan,
+        'subscription_data[metadata][plan]': plan,
+        'subscription_data[metadata][user_id]': str(user['id']),
+        'allow_promotion_codes': 'true',
+        'success_url': SITE_URL + url_for('account_plan') + '?welcome=1',
+        'cancel_url': SITE_URL + url_for('pricing'),
+    }
+    if user['stripe_customer_id']:
+        params['customer'] = user['stripe_customer_id']
+    else:
+        params['customer_email'] = user['email']
+    try:
+        checkout = stripe_call('POST', 'checkout/sessions', params)
+    except Exception:
+        print("[TennisAC] Stripe checkout failed:\n" + traceback.format_exc(), flush=True)
+        flash("Couldn't open checkout right now. Please try again in a minute.")
+        return redirect(url_for('pricing'))
+    return redirect(checkout['url'], code=303)
+
+@app.route('/billing/portal', methods=['POST'])
+def billing_portal():
+    """Stripe's page for changing card, switching monthly/yearly or cancelling."""
+    user = get_current_user()
+    if not user or not user['stripe_customer_id'] or not STRIPE_SECRET_KEY:
+        return redirect(url_for('account_plan'))
+    try:
+        portal = stripe_call('POST', 'billing_portal/sessions', {
+            'customer': user['stripe_customer_id'], 'return_url': SITE_URL + url_for('account_plan')})
+    except Exception:
+        print("[TennisAC] Stripe portal failed:\n" + traceback.format_exc(), flush=True)
+        flash("Couldn't open billing right now. Please try again in a minute.")
+        return redirect(url_for('account_plan'))
+    return redirect(portal['url'], code=303)
+
+def stripe_signature_ok(payload, header, secret, tolerance=300):
+    """Checks the Stripe-Signature header: an HMAC of '<timestamp>.<body>'
+    with the webhook secret, made in the last few minutes."""
+    try:
+        parts = dict(p.split('=', 1) for p in header.split(',') if '=' in p)
+        sigs = [p.split('=', 1)[1] for p in header.split(',') if p.startswith('v1=')]
+        stamp = int(parts['t'])
+    except (KeyError, ValueError, AttributeError):
+        return False
+    if abs(time.time() - stamp) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), f"{stamp}.".encode() + payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, s) for s in sigs)
+
+def _period_end(sub):
+    # Newer Stripe API versions keep the period on the subscription item.
+    end = sub.get('current_period_end') or next(
+        (i.get('current_period_end') for i in (sub.get('items') or {}).get('data', []) if i.get('current_period_end')), None)
+    return datetime.fromtimestamp(end, timezone.utc).replace(tzinfo=None) if end else None
+
+def _interval(sub):
+    for i in (sub.get('items') or {}).get('data', []):
+        rec = (i.get('price') or {}).get('recurring') or {}
+        if rec.get('interval'):
+            return 'yearly' if rec['interval'] == 'year' else 'monthly'
+    return None
+
+@app.route('/stripe/webhook', methods=['POST'])
+def stripe_webhook():
+    """Stripe tells TennisAC when someone subscribes, renews, changes plan
+    or cancels. Only signed events from Stripe are believed."""
+    payload = request.get_data()
+    if not STRIPE_WEBHOOK_SECRET or not stripe_signature_ok(payload, request.headers.get('Stripe-Signature', ''),
+                                                            STRIPE_WEBHOOK_SECRET):
+        return {'error': 'bad signature'}, 400
+    event = json.loads(payload)
+    obj = event['data']['object']
+    db = get_db()
+    if event['type'] == 'checkout.session.completed' and obj.get('mode') == 'subscription':
+        plan = (obj.get('metadata') or {}).get('plan')
+        if plan in ('ace', 'coach') and str(obj.get('client_reference_id') or '').isdigit():
+            db.execute('''UPDATE users SET plan = %s, plan_status = 'active', plan_source = 'stripe',
+                          plan_cancels = FALSE, stripe_customer_id = %s, stripe_subscription_id = %s
+                          WHERE id = %s''',
+                       (plan, obj.get('customer'), obj.get('subscription'), int(obj['client_reference_id'])))
+    elif event['type'] in ('customer.subscription.created', 'customer.subscription.updated',
+                           'customer.subscription.deleted'):
+        plan = (obj.get('metadata') or {}).get('plan')
+        uid = (obj.get('metadata') or {}).get('user_id')
+        ended = event['type'] == 'customer.subscription.deleted' or obj.get('status') in ('canceled', 'unpaid',
+                                                                                          'incomplete_expired')
+        where, key = ('id = %s', int(uid)) if str(uid or '').isdigit() else ('stripe_subscription_id = %s', obj['id'])
+        if ended:
+            # Only the subscription that ended: a newer one, or a plan
+            # the admin gave, stays.
+            db.execute(f'''UPDATE users SET plan = 'free', plan_status = 'canceled', plan_cancels = FALSE,
+                           plan_renews_at = NULL WHERE {where} AND stripe_subscription_id = %s''', (key, obj['id']))
+        elif plan in ('ace', 'coach'):
+            db.execute(f'''UPDATE users SET plan = %s, plan_status = %s, plan_source = 'stripe',
+                           plan_interval = %s, plan_renews_at = %s, plan_cancels = %s,
+                           stripe_customer_id = %s, stripe_subscription_id = %s WHERE {where}''',
+                       (plan, obj.get('status'), _interval(obj), _period_end(obj),
+                        bool(obj.get('cancel_at_period_end')), obj.get('customer'), obj['id'], key))
+    db.commit()
+    db.close()
+    return {'ok': True}
+
+@app.route('/account/plan')
+def account_plan():
+    user = get_current_user()
+    if not user or user['is_guest']:
+        return redirect(url_for('pricing'))
+    db = get_db()
+    usage = {k: allowance(db, user, k) for k in ('analysis', 'point_play', 'chat')}
+    application = db.execute('SELECT * FROM coach_applications WHERE user_id = %s ORDER BY created_at DESC LIMIT 1',
+                             (user['id'],)).fetchone()
+    db.close()
+    return render_template('account_plan.html', user=user, usage=usage, application=application,
+                           welcome=request.args.get('welcome'), words=USAGE_WORDS)
+
+@app.route('/coach/apply', methods=['GET', 'POST'])
+def coach_apply():
+    """Coaches ask to be verified; the admin approves each one by hand."""
+    user = get_current_user()
+    if not user or user['is_guest']:
+        flash('Create a free account first, then apply as a coach.')
+        return redirect(url_for('signup', next=url_for('coach_apply')))
+    if request.method == 'POST':
+        f = {k: (request.form.get(k) or '').strip()[:300] for k in
+             ('full_name', 'organization', 'role', 'certification', 'link')}
+        note = (request.form.get('note') or '').strip()[:2000]
+        if not f['full_name'] or not f['organization']:
+            flash('Add your name and the academy, club or school you coach at.')
+            return render_template('coach_apply.html', user=user, form=f, note=note)
+        if user['coach_status'] == 'verified':
+            return redirect(url_for('account_plan'))
+        db = get_db()
+        db.execute('''INSERT INTO coach_applications (user_id, full_name, organization, role, certification, link, note)
+                      VALUES (%s, %s, %s, %s, %s, %s, %s)''',
+                   (user['id'], f['full_name'], f['organization'], f['role'], f['certification'],
+                    safe_url(f['link']) or None, note or None))
+        db.execute("UPDATE users SET coach_status = 'pending' WHERE id = %s", (user['id'],))
+        db.commit()
+        db.close()
+        flash("Thanks! We'll check your details and email you when you're verified, usually within a couple of days.")
+        return redirect(url_for('account_plan'))
+    return render_template('coach_apply.html', user=user, form={}, note='')
+
+@app.route('/admin/approvals', methods=['GET', 'POST'])
+def admin_approvals():
+    """Verify coaches, and give plans for free (e.g. NOVA during the pilot)."""
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL:
+        return redirect(url_for('index'))
+    db = get_db()
+    if request.method == 'POST':
+        action = request.form.get('action')
+        target = request.form.get('user_id', '')
+        target = db.execute('SELECT * FROM users WHERE id = %s', (int(target),)).fetchone() if target.isdigit() else None
+        if action == 'gift':
+            email = (request.form.get('email') or '').strip().lower()
+            target = db.execute('SELECT * FROM users WHERE LOWER(email) = %s AND NOT is_guest', (email,)).fetchone()
+        if not target:
+            flash('No account found.')
+        elif action in ('verify', 'reject'):
+            status = 'verified' if action == 'verify' else 'rejected'
+            db.execute('UPDATE users SET coach_status = %s WHERE id = %s', (status, target['id']))
+            db.execute('''UPDATE coach_applications SET status = %s, reviewed_at = CURRENT_TIMESTAMP
+                          WHERE user_id = %s AND status = 'pending' ''', (status, target['id']))
+            flash(f"{target['name']} is {'now a verified coach' if status == 'verified' else 'not verified'}.")
+        elif action == 'gift':
+            plan = request.form.get('plan')
+            if plan == 'free':
+                db.execute('''UPDATE users SET plan = 'free', plan_status = NULL, plan_source = NULL
+                              WHERE id = %s AND plan_source = 'gift' ''', (target['id'],))
+                flash(f"Removed the free plan from {target['name']}. (Stripe subscriptions aren't touched.)")
+            elif plan in ('ace', 'coach'):
+                if plan == 'coach' and target['coach_status'] != 'verified':
+                    flash(f"Verify {target['name']} as a coach first.")
+                elif target['plan_source'] == 'stripe' and is_paid(target):
+                    flash(f"{target['name']} already pays through Stripe.")
+                else:
+                    db.execute('''UPDATE users SET plan = %s, plan_status = 'active', plan_source = 'gift'
+                                  WHERE id = %s''', (plan, target['id']))
+                    flash(f"{target['name']} now has {PLANS[plan]['name']} for free.")
+        db.commit()
+        db.close()
+        return redirect(url_for('admin_approvals'))
+    applications = db.execute(
+        '''SELECT a.*, u.email, u.name, u.coach_status FROM coach_applications a JOIN users u ON u.id = a.user_id
+           ORDER BY (a.status = 'pending') DESC, a.created_at DESC LIMIT 200''').fetchall()
+    # Coaches whose teams were made before verification existed.
+    unverified_team_coaches = db.execute(
+        '''SELECT u.id, u.name, u.email, COUNT(t.id) AS teams FROM teams t JOIN users u ON u.id = t.coach_id
+           WHERE u.coach_status IS DISTINCT FROM 'verified' GROUP BY u.id ORDER BY u.name''').fetchall()
+    paid = db.execute(
+        '''SELECT id, name, email, plan, plan_status, plan_source, plan_interval, plan_renews_at, plan_cancels
+           FROM users WHERE plan IN ('ace', 'coach') ORDER BY plan, name''').fetchall()
+    db.close()
+    return render_template('admin_approvals.html', user=user, applications=applications,
+                           unverified_team_coaches=unverified_team_coaches, paid=paid)
 
 # ── Coach review (coach-validated accuracy) ───────────────────────────────
 
@@ -1616,7 +1989,7 @@ def coach_chat(token):
     phases = build_phases(card['shot_type'], scores)
     context = build_context(card['shot_type'], card['overall_score'], card['overall_label'],
                             scores, phases, find_mistakes(scores, phases), chat_profile(user))
-    return run_chat(context + "\n\n" + pro_tips_text(pro_tips), 'shot', user['coach_style'] if user else None)
+    return run_chat(context + "\n\n" + pro_tips_text(pro_tips), 'shot', user)
 
 def chat_profile(user):
     """The player's profile for the coach chat, or None for a guest who
@@ -1626,13 +1999,25 @@ def chat_profile(user):
     return {k: user[k] for k in ('utr', 'player_type', 'play_like', 'tactical_pref', 'racquet', 'dominant_hand',
                                  'backhand_style', 'best_shot', 'point_length')}
 
-def run_chat(context, kind, coach_style):
+def run_chat(context, kind, user):
     """One chat reply for the conversation the browser sent, under the
-    per-browser hourly cap (every reply is an API call)."""
+    per-browser hourly cap (every reply is an API call) and, on the free
+    plan, the monthly allowance."""
     now = time.time()
     recent = [t for t in session.get('chat_times', []) if now - t < 3600]
     if len(recent) >= CHAT_LIMIT_PER_HOUR:
         return {'error': "That's a lot of questions for one hour. Take it to the court and come back later."}, 429
+    if user:
+        db = get_db()
+        quota = allowance(db, user, 'chat')
+        db.close()
+    else:
+        # Old guest results with no account behind them: count in the browser.
+        month_key = 'chat_' + time.strftime('%Y-%m')
+        quota = {'limit': FREE_LIMITS['chat'], 'left': max(0, FREE_LIMITS['chat'] - session.get(month_key, 0))}
+    if quota['left'] == 0:
+        return {'error': out_of('chat', quota['limit']), 'upgrade': url_for('pricing')}, 402
+    coach_style = user['coach_style'] if user and can(user, 'coach_style') else None
 
     history = clean_history((request.get_json(silent=True) or {}).get('messages'))
     if history is None:
@@ -1642,13 +2027,24 @@ def run_chat(context, kind, coach_style):
     if error:
         return {'error': error}, 502
     session['chat_times'] = recent + [now]
-    return {'reply': reply}
+    if user:
+        db = get_db()
+        db.execute('INSERT INTO chat_messages (user_id, kind) VALUES (%s, %s)', (user['id'], kind))
+        db.commit()
+        db.close()
+    else:
+        session[month_key] = session.get(month_key, 0) + 1
+    left = None if quota['left'] is None else quota['left'] - 1
+    return {'reply': reply, 'left': left}
 
 CHALLENGE_SHOTS = ('serve', 'forehand', 'backhand')
 
 @app.route('/r/<token>/challenge', methods=['POST'])
 def enter_challenge(token):
     user = get_or_create_user()
+    if not can(user, 'challenge'):
+        flash('Entering the #TennisACServeChallenge is part of TennisAC Ace.')
+        return redirect(url_for('pricing'))
     db = get_db()
     name = take_display_name(db, user)
     parts = (name or GUEST_NAME).split()

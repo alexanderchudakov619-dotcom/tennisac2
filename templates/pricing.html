@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TennisAC — Plans</title>
+  <meta name="description" content="TennisAC is free to start. TennisAC Ace gives players unlimited analyses, the full AI coach and progress tracking; TennisAC Coach lets verified coaches run teams.">
+  {% include '_icons.html' %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,300;0,400;0,700;0,800;0,900;1,800;1,900&family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <style>
+    .wrap{max-width:1080px;margin:0 auto;padding:0 clamp(16px,5vw,48px)}
+    .results-hero{text-align:center;padding:60px 0 30px}
+    .results-hero .eyebrow{justify-content:center}
+    .results-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(42px,8vw,80px);letter-spacing:-.02em;line-height:.92;margin:0 0 14px}
+    .hero-desc{color:var(--muted);font-size:16px;max-width:540px;margin:0 auto;line-height:1.65}
+    .flash-msg{max-width:640px;margin:0 auto 22px}
+
+    .usage{max-width:640px;margin:0 auto 26px;background:#fff;border:1px solid var(--border-soft);border-radius:16px;padding:16px 20px}
+    .usage-title{font-weight:700;font-size:14px;color:var(--ink);margin:0 0 10px}
+    .usage-row{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:13.5px;color:var(--muted);margin-top:8px}
+    .usage-bar{grid-column:1 / -1;height:6px;background:rgba(255,80,0,.1);border-radius:99px;overflow:hidden}
+    .usage-bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+    .usage-row b{color:var(--ink)}
+
+    .plans{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;align-items:stretch;padding-bottom:30px}
+    @media(max-width:900px){.plans{grid-template-columns:1fr;max-width:520px;margin:0 auto}}
+    .plan{position:relative;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border-soft);border-radius:20px;padding:26px 24px;box-shadow:0 16px 36px -24px rgba(120,50,0,.3)}
+    .plan.featured{border:2px solid var(--accent);box-shadow:0 22px 50px -24px rgba(255,72,0,.45)}
+    .badge{position:absolute;top:-12px;left:24px;font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:12px;letter-spacing:.1em;text-transform:uppercase;background:var(--accent);color:#fff;border-radius:999px;padding:4px 12px}
+    .plan-name{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:28px;margin:0;color:var(--ink)}
+    .plan-for{color:var(--muted);font-size:14px;margin:2px 0 14px}
+    .price{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:52px;line-height:1;color:var(--ink)}
+    .price small{font-family:'Inter',sans-serif;font-weight:500;font-size:14px;color:var(--muted)}
+    .price-alt{font-size:13.5px;color:var(--muted);margin:6px 0 18px}
+    .price-alt b{color:var(--good)}
+    .feat{list-style:none;padding:0;margin:0 0 22px;display:flex;flex-direction:column;gap:9px;font-size:14.5px;color:var(--ink);line-height:1.45;flex:1}
+    .feat li{display:flex;gap:9px}
+    .feat li::before{content:'✓';color:var(--good);font-weight:800;flex-shrink:0}
+    .feat li.soon{color:var(--muted)}
+    .feat li.soon::before{content:'◷';color:var(--muted-3)}
+    .actions{display:flex;flex-direction:column;gap:8px}
+    .actions form{margin:0}
+    .btn{display:block;width:100%;box-sizing:border-box;text-align:center;font:inherit;font-weight:700;font-size:15px;border-radius:999px;padding:12px 16px;cursor:pointer;text-decoration:none;border:0}
+    .btn.solid{background:var(--accent);color:#fff}
+    .btn.line{background:#fff;color:var(--accent-deep);border:1.5px solid var(--border)}
+    .btn.off{background:var(--border-soft);color:var(--muted);cursor:default}
+    .note{font-size:12.5px;color:var(--muted-3);text-align:center;margin:4px 0 0;line-height:1.5}
+    .fine{max-width:640px;margin:0 auto;padding-bottom:80px;text-align:center;color:var(--muted-3);font-size:13px;line-height:1.7}
+  </style>
+</head>
+<body>
+
+<nav class="site-nav">
+    <div>
+        <a href="/" class="nav-logo">Tennis<span>AC</span></a>
+        <div class="nav-sub">Plans</div>
+    </div>
+    <div class="nav-right">
+        <a class="nav-link" href="{{ url_for('index') }}">Dashboard</a>
+        {% if user and not user.is_guest %}<a class="nav-link" href="{{ url_for('account_plan') }}">My plan</a>{% else %}<a class="nav-link" href="/login">Sign In</a>{% endif %}
+    </div>
+</nav>
+
+<section class="results-hero">
+    <div class="wrap">
+        <p class="eyebrow">Plans</p>
+        <h1 class="results-title">Go Ace</h1>
+        <p class="hero-desc">Start free. Go Ace when you want unlimited analyses, the full AI coach and proof that your game is improving.</p>
+    </div>
+</section>
+
+<main class="wrap">
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}<div class="flash-msg">{{ messages[0] }}</div>{% endif %}
+    {% endwith %}
+
+    {% if not PAYWALL %}<div class="flash-msg">Everything in TennisAC is free while we get Ace ready to launch. Enjoy it!</div>{% endif %}
+    {% if usage and PAYWALL %}
+    <section class="usage" aria-label="Your free plan this month">
+        <p class="usage-title">Your free plan this month</p>
+        {% for kind, label in (('analysis', 'Shot analyses'), ('point_play', 'Point Play'), ('chat', 'Coach chat messages')) %}{% set u = usage[kind] %}
+        <div class="usage-row">
+            <span>{{ label }}</span><span><b>{{ u.used }}</b> of {{ u.limit }} used</span>
+            <span class="usage-bar"><span style="width:{{ [100, (u.used / u.limit * 100) | round] | min }}%"></span></span>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    {% set mine = user.plan if user and is_paid(user) else 'free' %}
+    <section class="plans">
+        <article class="plan">
+            <h2 class="plan-name">Free</h2>
+            <p class="plan-for">Try TennisAC on your game</p>
+            <div class="price">$0</div>
+            <p class="price-alt">Free forever</p>
+            <ul class="feat">
+                <li>25 shot analyses a month</li>
+                <li>5 Point Play analyses a month</li>
+                <li>Full score, phases, mistakes and coach's notes on every analysis</li>
+                <li>3 AI coach chat messages a month</li>
+                <li>Join your coach's team</li>
+                <li>Share your results</li>
+            </ul>
+            <div class="actions">
+                {% if mine == 'free' and user %}<span class="btn off">Your plan</span>
+                {% elif not user %}<a class="btn line" href="/try">Start free</a>{% endif %}
+            </div>
+        </article>
+
+        <article class="plan featured">
+            <span class="badge">For players</span>
+            <h2 class="plan-name">{{ PLANS.ace.name }}</h2>
+            <p class="plan-for">Everything you need to keep improving</p>
+            <div class="price">${{ PLANS.ace.monthly }}<small> / month</small></div>
+            <p class="price-alt">or ${{ PLANS.ace.yearly }} a year · <b>save 38%</b></p>
+            <ul class="feat">
+                <li>Unlimited shot analyses and Point Play</li>
+                <li>Unlimited AI coach chat</li>
+                <li>Pick your coaching style</li>
+                <li>Before &amp; after compare</li>
+                <li>Ball speed, spin and depth from fence-view videos</li>
+                <li>Enter the #TennisACServeChallenge</li>
+                <li class="soon">Progress tracking: starting level vs now (coming soon)</li>
+            </ul>
+            <div class="actions">
+                {% if mine == 'ace' %}<a class="btn off" href="{{ url_for('account_plan') }}">Your plan</a>
+                {% elif mine == 'coach' %}<span class="btn off">Included in your Coach plan</span>
+                {% elif ready.ace %}
+                <form method="POST" action="{{ url_for('billing_checkout') }}"><input type="hidden" name="plan" value="ace"><input type="hidden" name="interval" value="yearly"><button class="btn solid">Go Ace · ${{ PLANS.ace.yearly }}/year</button></form>
+                <form method="POST" action="{{ url_for('billing_checkout') }}"><input type="hidden" name="plan" value="ace"><input type="hidden" name="interval" value="monthly"><button class="btn line">${{ PLANS.ace.monthly }}/month</button></form>
+                {% else %}<span class="btn off">Coming soon</span>{% endif %}
+            </div>
+        </article>
+
+        <article class="plan">
+            <span class="badge" style="background:var(--ink)">For coaches</span>
+            <h2 class="plan-name">{{ PLANS.coach.name }}</h2>
+            <p class="plan-for">For verified coaches and academies</p>
+            <div class="price">${{ PLANS.coach.monthly }}<small> / month</small></div>
+            <p class="price-alt">or ${{ PLANS.coach.yearly }} a year · <b>save 34%</b></p>
+            <ul class="feat">
+                <li>Everything in Ace</li>
+                <li>Create teams. Your players join free.</li>
+                <li>Follow every player's analyses and Point Play</li>
+                <li>Check TennisAC's scores and help make it more accurate</li>
+                <li>Verified coaches get 30 free analyses a month, even before subscribing</li>
+            </ul>
+            <div class="actions">
+                {% if mine == 'coach' %}<a class="btn off" href="{{ url_for('account_plan') }}">Your plan</a>
+                {% elif not user or user.coach_status not in ('verified', 'pending') %}<a class="btn line" href="{{ url_for('coach_apply') }}">Apply to be a verified coach</a>
+                {% elif user.coach_status == 'pending' %}<span class="btn off">Your application is being reviewed</span>
+                {% elif ready.coach %}
+                <form method="POST" action="{{ url_for('billing_checkout') }}"><input type="hidden" name="plan" value="coach"><input type="hidden" name="interval" value="yearly"><button class="btn solid">Get Coach · ${{ PLANS.coach.yearly }}/year</button></form>
+                <form method="POST" action="{{ url_for('billing_checkout') }}"><input type="hidden" name="plan" value="coach"><input type="hidden" name="interval" value="monthly"><button class="btn line">${{ PLANS.coach.monthly }}/month</button></form>
+                {% else %}<span class="btn off">Coming soon</span>{% endif %}
+                <p class="note">Coaches are checked by hand before they can subscribe, so players can't buy their way into coach tools.</p>
+            </div>
+        </article>
+    </section>
+
+    <p class="fine">Prices in US dollars. Cancel any time from <a href="{{ url_for('account_plan') }}" style="color:inherit">My plan</a>; you keep your plan until the end of the period you paid for. Payments are handled by Stripe, and TennisAC never sees your card. Your analyses stay yours on any plan.</p>
+</main>
+
+<footer class="site-footer">
+    <div class="foot-logo">Tennis<span>AC</span></div>
+    <p>© 2026 TennisAC — Built for players who want to get better.</p>
+</footer>
+<script src="{{ url_for('static', filename='js/site.js') }}"></script>
+</body>
+</html>

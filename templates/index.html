@@ -184,6 +184,7 @@
       <a href="/progress" class="nav-link">Progress</a>
       <a href="/teams" class="nav-link">Teams</a>
       <a href="/challenge" class="nav-link">Challenge</a>
+      <a href="{{ url_for('account_plan') }}" class="nav-link">{{ 'My plan' if is_paid(user) else 'Go Ace' }}</a>
       {% if is_admin %}<a href="/admin/users" class="nav-link">Admin</a>{% endif %}
       <a href="/profile/edit" class="nav-link">Edit Profile</a>
       <a href="/logout" class="nav-link">Log Out</a>
@@ -191,6 +192,7 @@
       <a href="/progress" class="nav-link">Progress</a>
       <a href="/teams" class="nav-link">Teams</a>
       <a href="/challenge" class="nav-link">Challenge</a>
+      <a href="{{ url_for('pricing') }}" class="nav-link">Plans</a>
       <a href="/login" class="nav-link">Sign In</a>
       <a href="/signup" class="nav-link">{{ 'Save Account' if user else 'Create Account' }}</a>
       {% endif %}
@@ -321,7 +323,7 @@
         <span class="big-num">01</span>
         <h2>Analyse your game</h2>
       </div>
-      <span class="analyse-hint">{% if trial %}Free · Unlimited · No account needed{% else %}Side or rear angle · ≤ 30s clips{% endif %}</span>
+      <span class="analyse-hint">{% if quota and quota.limit %}{{ quota.left }} of {{ quota.limit }} free analyses left this month{% elif trial %}Free · No account needed{% else %}Side or rear angle · ≤ 30s clips{% endif %}</span>
     </div>
 
       {% with messages = get_flashed_messages() %}

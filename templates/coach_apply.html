@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TennisAC — Coach verification</title>
+  {% include '_icons.html' %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,300;0,400;0,700;0,800;0,900;1,800;1,900&family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <style>
+    .wrap{max-width:640px;margin:0 auto;padding:0 clamp(16px,5vw,48px)}
+    .results-hero{text-align:center;padding:60px 0 26px}
+    .results-hero .eyebrow{justify-content:center}
+    .results-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(38px,7vw,68px);letter-spacing:-.02em;line-height:.92;margin:0 0 12px}
+    .hero-desc{color:var(--muted);font-size:15.5px;max-width:520px;margin:0 auto;line-height:1.6}
+    .flash-msg{margin:0 0 18px}
+    .card{background:#fff;border:1px solid var(--border-soft);border-radius:18px;padding:24px clamp(16px,4vw,28px);box-shadow:0 16px 36px -24px rgba(120,50,0,.3);margin-bottom:80px}
+    .field{margin-bottom:16px}
+    .field label{display:block;font-weight:600;font-size:14px;color:var(--ink);margin-bottom:6px}
+    .field label span{font-weight:400;color:var(--muted-3)}
+    .field input,.field textarea{font:inherit;font-size:15px;width:100%;box-sizing:border-box;border:1.5px solid var(--border);border-radius:12px;padding:11px 13px;background:#fff;color:var(--ink)}
+    .field textarea{min-height:90px;resize:vertical}
+    button{font:inherit;font-weight:700;font-size:15px;color:#fff;background:var(--accent);border:0;border-radius:999px;padding:12px 24px;cursor:pointer}
+    .fine{color:var(--muted-3);font-size:12.5px;line-height:1.6;margin:14px 0 0}
+  </style>
+</head>
+<body>
+
+<nav class="site-nav">
+    <div>
+        <a href="/" class="nav-logo">Tennis<span>AC</span></a>
+        <div class="nav-sub">Coaches</div>
+    </div>
+    <div class="nav-right">
+        <a class="nav-link" href="{{ url_for('pricing') }}">Plans</a>
+        <a class="nav-link" href="{{ url_for('index') }}">Dashboard</a>
+    </div>
+</nav>
+
+<section class="results-hero">
+    <div class="wrap">
+        <p class="eyebrow">For coaches</p>
+        <h1 class="results-title">Get verified</h1>
+        <p class="hero-desc">Tell us where you coach. We check every coach by hand, usually within a couple of days, so only real coaches get coach tools.</p>
+    </div>
+</section>
+
+<main class="wrap">
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}<div class="flash-msg">{{ messages[0] }}</div>{% endif %}
+    {% endwith %}
+    {% if user.coach_status == 'pending' %}<div class="flash-msg">You already have an application being reviewed. Sending this again updates it.</div>{% endif %}
+    <form method="POST" class="card">
+        <div class="field"><label for="full_name">Your full name</label>
+            <input id="full_name" name="full_name" maxlength="300" required value="{{ form.full_name or user.name if user.name != 'Guest' else '' }}"></div>
+        <div class="field"><label for="organization">Academy, club or school you coach at</label>
+            <input id="organization" name="organization" maxlength="300" required placeholder="e.g. NOVA Tennis Academy" value="{{ form.organization or '' }}"></div>
+        <div class="field"><label for="role">Your role <span>(optional)</span></label>
+            <input id="role" name="role" maxlength="300" placeholder="e.g. Head coach, high school varsity coach, private coach" value="{{ form.role or '' }}"></div>
+        <div class="field"><label for="certification">Certification <span>(optional)</span></label>
+            <input id="certification" name="certification" maxlength="300" placeholder="e.g. USPTA Elite Professional, PTR, LTA Level 4" value="{{ form.certification or '' }}"></div>
+        <div class="field"><label for="link">A link that shows you coach <span>(optional, helps us verify faster)</span></label>
+            <input id="link" name="link" maxlength="300" type="url" placeholder="Academy staff page, Instagram, LinkedIn…" value="{{ form.link or '' }}"></div>
+        <div class="field"><label for="note">Anything else? <span>(optional)</span></label>
+            <textarea id="note" name="note" maxlength="2000" placeholder="How many players you coach, ages, levels…">{{ note }}</textarea></div>
+        <button type="submit">Send application</button>
+        <p class="fine">We use these details only to verify you're a coach. Your account email ({{ user.email }}) is how we'll reach you.</p>
+    </form>
+</main>
+
+<footer class="site-footer">
+    <div class="foot-logo">Tennis<span>AC</span></div>
+    <p>© 2026 TennisAC — Built for players who want to get better.</p>
+</footer>
+<script src="{{ url_for('static', filename='js/site.js') }}"></script>
+</body>
+</html>

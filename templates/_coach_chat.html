@@ -20,6 +20,7 @@
     .chat-gap{height:.6em}
     .chat-msg.me{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
     .chat-msg.pending{color:var(--muted-3);font-style:italic}
+    .chat-msg.note{align-self:center;background:none;color:var(--muted-3);font-size:12.5px;padding:2px 8px}
     .chat-msg.error{align-self:flex-start;background:var(--bad-bg);color:var(--bad)}
     .chat-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 12px}
     .chat-chip{font:inherit;font-size:12.5px;color:var(--accent-deep);background:#fff;border:1px solid var(--border-soft);border-radius:999px;padding:6px 11px;cursor:pointer}
@@ -118,9 +119,17 @@
           if (data.reply) {
             addMsg('coach', data.reply);
             history.push({role: 'assistant', content: data.reply});
+            if (data.left === 0) addMsg('note', 'That was your last free coach message this month.');
+            else if (typeof data.left === 'number') addMsg('note', data.left + ' free coach message' + (data.left === 1 ? '' : 's') + ' left this month.');
           } else {
             history.pop();  // keep the history valid: the question goes again with the next one
-            addMsg('error', data.error || 'Something went wrong. Try again.');
+            const err = addMsg('error', data.error || 'Something went wrong. Try again.');
+            if (data.upgrade) {
+              const a = document.createElement('a');
+              a.href = data.upgrade; a.textContent = ' See TennisAC Ace →';
+              a.style.cssText = 'color:inherit;font-weight:700';
+              err.appendChild(a);
+            }
           }
         } catch (e) {
           thinking.remove();

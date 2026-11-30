@@ -100,7 +100,7 @@
 
         <div class="field-group">
           <label class="field-label">Pick your coach</label>
-          <p class="field-hint">Same analysis, different coaching voice in the chat and Point Play. You can change it any time.</p>
+          <p class="field-hint">Same analysis, different coaching voice in the chat and Point Play. You can change it any time.{% if not can(user, 'coach_style') %} Picking a style is part of <a href="{{ url_for('pricing') }}" style="color:var(--accent);font-weight:700">TennisAC Ace</a>; free accounts get the Balanced coach.{% endif %}</p>
           <div class="radio-group coach-styles">
             <label class="radio-opt">
               <input type="radio" name="coach_style" value="" {% if not user.coach_style %}checked{% endif %} />
@@ -108,7 +108,7 @@
             </label>
             {% for key, style in styles.items() %}
             <label class="radio-opt">
-              <input type="radio" name="coach_style" value="{{ key }}" {% if user.coach_style == key %}checked{% endif %} />
+              <input type="radio" name="coach_style" value="{{ key }}" {% if user.coach_style == key %}checked{% endif %} {% if not can(user, 'coach_style') %}disabled{% endif %} />
               <span><strong>{{ style.name }}</strong> — {{ style.blurb }}</span>
             </label>
             {% endfor %}

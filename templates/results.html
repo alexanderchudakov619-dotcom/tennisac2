@@ -227,8 +227,13 @@
 
   <section class="metrics-section">
     <div class="wrap">
-      {% if fence_view %}
+      {% if fence_view and not ball_locked %}
       {% include '_ball_physics.html' %}
+      {% elif ball_locked %}
+      <div class="fence-tip">
+        <p class="fence-tip-title">Your clip is filmed from the fence, so the ball can be measured.</p>
+        <p>With TennisAC Ace you'd also see the speed in mph, spin, depth, net clearance and how heavy every ball you hit is. <a href="{{ url_for('pricing') }}" style="color:var(--accent);font-weight:700">See Ace →</a></p>
+      </div>
       {% else %}
       <div class="fence-tip">
         <p class="fence-tip-title">Want ball speed, spin, and depth too?</p>
@@ -277,8 +282,12 @@
           <p class="share-title">#TennisAC{{ shot_type | capitalize }}Challenge</p>
           <p class="share-sub">Put this {{ shot_type }} on the public leaderboard (first name and last initial only).</p>
         </div>
+        {% if not can(user, 'challenge') %}
+        <a href="{{ url_for('pricing') }}" class="btn-share btn-outline" style="text-decoration:none">Go Ace to enter</a>
+        {% else %}
         {% if user.is_guest and user.name == 'Guest' %}<input name="display_name" class="name-input" placeholder="Name for the leaderboard" maxlength="60" required>{% endif %}
         <button type="submit" class="btn-share btn-outline">Enter challenge</button>
+        {% endif %}
       </form>
       {% endif %}
     </div>
