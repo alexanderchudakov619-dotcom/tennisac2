@@ -36,6 +36,7 @@ PAID_FEATURES = {
     'coach_style': 'Pick your coaching style',
     'ball_physics': 'Ball speed, spin & depth',
     'challenge': 'Enter the #TennisACServeChallenge',
+    'greats': 'From the greats: real quotes from famous coaches, applied to your shot',
 }
 
 

@@ -1,0 +1,66 @@
+{# "From the greats" (TennisAC Ace): real, sourced quotes from famous coaches
+   matched to this player's weakest areas. The quote text always comes from
+   the library the admin filled in; the AI only adds a note underneath on
+   how it applies, loaded after the page so results show right away. #}
+{% if greats %}
+<style>
+  .greats-section{padding:30px 0}
+  .greats-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:26px;letter-spacing:-.01em;margin:0 0 4px}
+  .greats-sub{color:var(--muted);font-size:14px;line-height:1.6;margin:0 0 18px}
+  .greats-list{display:flex;flex-direction:column;gap:14px}
+  .great-card{background:var(--ink);color:var(--on-dark);border-radius:18px;padding:22px 24px;position:relative;overflow:hidden}
+  .great-card::before{content:'“';position:absolute;top:-28px;right:16px;font-family:'DM Serif Display',serif;font-size:140px;color:rgba(255,255,255,.07);line-height:1}
+  .great-topic{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-2);margin:0 0 8px}
+  .great-quote{font-family:'DM Serif Display',serif;font-size:clamp(19px,2.6vw,23px);line-height:1.4;margin:0;color:#fff}
+  .great-by{margin:12px 0 0;font-size:13.5px;color:var(--on-dark-muted)}
+  .great-by b{color:#fff;font-weight:600}
+  .great-by a{color:inherit}
+  .great-note{margin:16px 0 0;padding-top:14px;border-top:1px solid rgba(255,255,255,.12);font-size:14.5px;line-height:1.65;color:var(--on-dark)}
+  .great-note-label{display:block;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-2);margin-bottom:4px}
+  .great-note.loading{color:var(--on-dark-muted)}
+  .greats-lock{background:#fff;border:1px dashed var(--border);border-radius:18px;padding:20px 22px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .greats-lock p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.55;max-width:560px}
+  .greats-lock a{font-weight:700;color:#fff;background:var(--accent);border-radius:999px;padding:10px 18px;text-decoration:none;white-space:nowrap}
+</style>
+<section class="greats-section">
+  <div class="wrap">
+    <h2 class="greats-title">From the greats</h2>
+    {% if can(user, 'greats') %}
+    <p class="greats-sub">Real words from the coaches behind the best players in the world, picked for what this analysis flagged, and what they mean for your {{ shot_type }}.</p>
+    <div class="greats-list" id="greatsList" data-url="{{ url_for('greats_notes', token=card_token) if card_token else '' }}">
+      {% for q in greats %}
+      <article class="great-card" data-id="{{ q.id }}">
+        <p class="great-topic">{{ q.topic }}</p>
+        <blockquote class="great-quote">“{{ q.quote }}”</blockquote>
+        <p class="great-by"><b>{{ q.coach_name }}</b>{% if q.known_for %} · {{ q.known_for }}{% endif %}<br>
+          Source: {% if q.source_url %}<a href="{{ q.source_url }}" target="_blank" rel="noopener nofollow">{{ q.source }}</a>{% else %}{{ q.source }}{% endif %}</p>
+        <p class="great-note loading" hidden><span class="great-note-label">For your {{ shot_type }}</span><span class="great-note-text">Thinking about your swing…</span></p>
+      </article>
+      {% endfor %}
+    </div>
+    <script>
+      (() => {
+        const list = document.getElementById('greatsList');
+        if (!list || !list.dataset.url) return;
+        const cards = [...list.querySelectorAll('.great-card')];
+        cards.forEach(c => { c.querySelector('.great-note').hidden = false; });
+        fetch(list.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                 body: JSON.stringify({ids: cards.map(c => Number(c.dataset.id))})})
+          .then(r => r.ok ? r.json() : {notes: {}})
+          .catch(() => ({notes: {}}))
+          .then(data => cards.forEach(c => {
+            const note = c.querySelector('.great-note'), text = (data.notes || {})[c.dataset.id];
+            if (text) { note.querySelector('.great-note-text').textContent = text; note.classList.remove('loading'); }
+            else note.hidden = true;  // the quote still stands on its own
+          }));
+      })();
+    </script>
+    {% else %}
+    <div class="greats-lock">
+      <p>{{ greats | map(attribute='coach_name') | unique | join(' and ') }} {{ 'has' if greats | length == 1 else 'have' }} something to say about what this analysis flagged. With TennisAC Ace you get real quotes from the coaches behind Serena, Rafa, Agassi, Murray and Alcaraz, applied to your swing.</p>
+      <a href="{{ url_for('pricing') }}">See Ace</a>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

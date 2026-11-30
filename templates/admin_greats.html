@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TennisAC — From the greats</title>
+  {% include '_icons.html' %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,300;0,400;0,700;0,800;0,900;1,800;1,900&family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <style>
+    .wrap{max-width:900px;margin:0 auto;padding:0 clamp(16px,5vw,48px)}
+    .results-hero{text-align:center;padding:56px 0 26px}
+    .results-hero .eyebrow{justify-content:center}
+    .results-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(40px,7.5vw,76px);letter-spacing:-.02em;line-height:.92;margin:0 0 12px}
+    .hero-desc{color:var(--muted);font-size:15.5px;max-width:580px;margin:0 auto;line-height:1.6}
+    .msg{border-radius:12px;padding:12px 14px;font-size:14px;margin:0 0 18px;background:var(--good-bg);color:var(--good)}
+    .err{background:var(--bad-bg);color:var(--bad)}
+    .card{background:#fff;border:1px solid var(--border-soft);border-radius:18px;padding:22px clamp(16px,4vw,26px);box-shadow:0 16px 36px -24px rgba(120,50,0,.3);margin-bottom:16px}
+    .card h2{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:22px;margin:0 0 4px}
+    .sub{color:var(--muted);font-size:13.5px;line-height:1.55;margin:0 0 14px}
+    .coaches{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+    .coach{border:1px solid var(--border-soft);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--muted)}
+    .coach b{display:block;color:var(--ink);font-size:14px}
+    .coach .n{font-weight:700;color:var(--accent-deep)}
+    .field{margin-bottom:14px}
+    .field label{display:block;font-weight:600;font-size:14px;color:var(--ink);margin-bottom:6px}
+    .field label span{font-weight:400;color:var(--muted-3)}
+    .field input,.field select,.field textarea{font:inherit;font-size:14.5px;width:100%;box-sizing:border-box;border:1.5px solid var(--border);border-radius:12px;padding:10px 12px;background:#fff;color:var(--ink)}
+    .field textarea{min-height:90px;resize:vertical}
+    .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+    @media(max-width:640px){.row3{grid-template-columns:1fr}}
+    .confirm{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:var(--ink);margin:4px 0 16px;line-height:1.5}
+    .confirm input{margin-top:3px;accent-color:var(--accent)}
+    button.primary{font:inherit;font-weight:700;font-size:15px;color:#fff;background:var(--accent);border:0;border-radius:999px;padding:11px 22px;cursor:pointer}
+    .q{padding:14px 0;border-top:1px solid var(--border-soft)}
+    .q:first-of-type{border-top:none}
+    .q.off{opacity:.5}
+    .q-text{font-family:'DM Serif Display',serif;font-size:17px;line-height:1.45;color:var(--ink);margin:0}
+    .q-meta{font-size:12.5px;color:var(--muted-3);margin:6px 0 0;overflow-wrap:anywhere}
+    .q-meta a{color:var(--accent-deep)}
+    .q-actions{display:flex;gap:6px;margin-top:8px}
+    .q-actions form{margin:0}
+    .q-actions button{font:inherit;font-size:12.5px;font-weight:600;border-radius:999px;padding:5px 12px;cursor:pointer;border:1px solid var(--border);background:#fff;color:var(--ink)}
+    .tag{display:inline-block;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:rgba(255,80,0,.08);color:var(--accent-deep);margin-right:6px}
+    .empty{color:var(--muted-3);font-size:14px}
+    .bottom{margin-bottom:70px}
+  </style>
+</head>
+<body>
+
+<nav class="site-nav">
+    <div>
+        <a href="/" class="nav-logo">Tennis<span>AC</span></a>
+        <div class="nav-sub">Admin</div>
+    </div>
+    <div class="nav-right">
+        <a class="nav-link" href="{{ url_for('index') }}">Dashboard</a>
+    </div>
+</nav>
+
+<section class="results-hero">
+    <div class="wrap">
+        <p class="eyebrow">Admin Only</p>
+        <h1 class="results-title">From the greats</h1>
+        <p class="hero-desc">Real quotes from famous coaches, shown to Ace players on the area their analysis flagged. Only add a quote you copied word for word from a book, interview or video, with its source.</p>
+        {% include '_admin_tabs.html' %}
+    </div>
+</section>
+
+<main class="wrap">
+    {% for m in get_flashed_messages() %}<p class="msg">{{ m }}</p>{% endfor %}
+    {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+
+    <section class="card">
+        <h2>The coaches</h2>
+        <p class="sub">Active quotes for each. Aim for a few per coach across different topics, plus one or two General ones.</p>
+        <div class="coaches">
+            {% for key, c in coaches.items() %}
+            <div class="coach"><b>{{ c.name }}</b>{{ c.known_for }}<br><span class="n">{{ counts[key] }} quote{{ '' if counts[key] == 1 else 's' }}</span></div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <form method="POST" class="card">
+        <h2>Add a quote</h2>
+        <p class="sub">Tag it with the metric it speaks to. Players see it when that's one of their weakest areas. "General" fits any shot.</p>
+        <div class="row3">
+            <div class="field"><label for="coach_key">Coach</label>
+                <select id="coach_key" name="coach_key">{% for key, c in coaches.items() %}<option value="{{ key }}"{% if form.coach_key == key %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+            <div class="field"><label for="topic">Topic</label>
+                <select id="topic" name="topic">{% for t in topics %}<option{% if form.topic == t %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+            <div class="field"><label for="shot_type">Shot</label>
+                <select id="shot_type" name="shot_type">{% for s in shot_types if s != 'point' %}<option value="{{ s }}"{% if form.shot_type == s %} selected{% endif %}>{{ s | title if s else 'Any shot' }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="field"><label for="quote">The exact quote</label>
+            <textarea id="quote" name="quote" maxlength="1000" required placeholder="Copy it word for word.">{{ form.quote or '' }}</textarea></div>
+        <div class="field"><label for="source">Where it's from</label>
+            <input id="source" name="source" maxlength="300" required placeholder="Book title (year), page number · or the interview: outlet, month and year" value="{{ form.source or '' }}"></div>
+        <div class="field"><label for="source_url">Link to the source <span>(optional but best: lets players check it)</span></label>
+            <input id="source_url" name="source_url" type="url" maxlength="500" placeholder="https://…" value="{{ form.source_url or '' }}"></div>
+        <label class="confirm"><input type="checkbox" name="real_confirmed" value="yes" required> I copied this word for word from the source above. It isn't paraphrased, translated by me, or written by an AI.</label>
+        <button class="primary" type="submit">Add quote</button>
+    </form>
+
+    <section class="card bottom">
+        <h2>Library ({{ quotes | length }})</h2>
+        {% for q in quotes %}
+        <div class="q{{ '' if q.active else ' off' }}">
+            <p class="q-text">“{{ q.quote }}”</p>
+            <p class="q-meta"><span class="tag">{{ q.topic }}</span>{{ coaches[q.coach_key].name if q.coach_key in coaches else q.coach_key }}{% if q.shot_type %} · {{ q.shot_type }}{% endif %} · {% if q.source_url %}<a href="{{ q.source_url }}" target="_blank" rel="noopener nofollow">{{ q.source }}</a>{% else %}{{ q.source }}{% endif %}{% if not q.active %} · paused{% endif %}</p>
+            <div class="q-actions">
+                <form method="POST" action="{{ url_for('admin_greats_action', quote_id=q.id, action='resume' if not q.active else 'pause') }}"><button>{{ 'Resume' if not q.active else 'Pause' }}</button></form>
+                <form method="POST" action="{{ url_for('admin_greats_action', quote_id=q.id, action='delete') }}"><button>Delete</button></form>
+            </div>
+        </div>
+        {% else %}
+        <p class="empty">No quotes yet. Players won't see a "From the greats" section until there's one that matches their analysis.</p>
+        {% endfor %}
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="foot-logo">Tennis<span>AC</span></div>
+    <p>© 2026 TennisAC — Built for players who want to get better.</p>
+</footer>
+<script src="{{ url_for('static', filename='js/site.js') }}"></script>
+</body>
+</html>

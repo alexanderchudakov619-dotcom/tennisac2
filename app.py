@@ -22,6 +22,7 @@ import psycopg2.extras
 import psycopg2.pool
 from analysis.video_processor import process_video
 from analysis.pose_analysis import generate_feedback, build_phases, find_mistakes, SCORING_VERSION
+from analysis.greats import GREAT_COACHES, QUOTE_TOPICS, find_quotes, explain_quotes
 from analysis.coach_review import clean_review, summarize, agreement, VERDICT_LABELS, OVERALL_VERDICTS
 from analysis.coach_chat import build_context, build_point_context, clean_history, ask_coach
 from analysis.coaching_styles import COACHING_STYLES
@@ -407,6 +408,25 @@ def init_db():
         )
     ''')
     db.execute('CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages (user_id, created_at)')
+
+    # "From the greats": real quotes from famous coaches, each with the
+    # book, interview or video it came from (see analysis/greats.py).
+    db.execute('''
+        CREATE TABLE IF NOT EXISTS great_quotes (
+            id SERIAL PRIMARY KEY,
+            coach_key TEXT NOT NULL,
+            quote TEXT NOT NULL,
+            source TEXT NOT NULL,
+            source_url TEXT,
+            topic TEXT NOT NULL,
+            shot_type TEXT,
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    # The AI's notes on how each quote applies to a result, saved so a
+    # reload doesn't pay for them again: {quote_id: note}.
+    db.execute('ALTER TABLE result_cards ADD COLUMN IF NOT EXISTS greats_json TEXT')
     db.execute('''
         CREATE TABLE IF NOT EXISTS coach_reviews (
             id SERIAL PRIMARY KEY,
@@ -1172,6 +1192,7 @@ def analyze():
     token = create_result_card(db, shot_type, feedback, user_id=user['id'])
     db.commit()
     pro_tips = find_pro_tips(db, topics_for_shot(feedback['scores']), shot_type)
+    greats = find_quotes(db, topics_for_shot(feedback['scores']), shot_type)
     db.close()
 
     return render_template(
@@ -1187,6 +1208,7 @@ def analyze():
         trajectory_svg=safe_trajectory_svg(ball_physics),
         pro_tips=pro_tips,
         ball_locked=fence_view and not can(user, 'ball_physics'),
+        greats=greats,
         analyses_left=None if quota['left'] is None else quota['left'] - 1,
         analyses_limit=quota['limit'],
     )
@@ -1991,6 +2013,39 @@ def coach_chat(token):
                             scores, phases, find_mistakes(scores, phases), chat_profile(user))
     return run_chat(context + "\n\n" + pro_tips_text(pro_tips), 'shot', user)
 
+@app.route('/r/<token>/greats', methods=['POST'])
+def greats_notes(token):
+    """The AI's notes on how each "From the greats" quote applies to this
+    result (an Ace feature). Only the person who got the result can ask."""
+    db = get_db()
+    card = db.execute('SELECT * FROM result_cards WHERE token = %s', (token,)).fetchone()
+    owner = card and ((card['user_id'] and card['user_id'] == session.get('user_id'))
+                      or (card['visitor_id'] and card['visitor_id'] == session.get('visitor_id')))
+    user = db.execute('SELECT * FROM users WHERE id = %s', (card['user_id'],)).fetchone() if owner and card['user_id'] else None
+    if not owner or not can(user, 'greats'):
+        db.close()
+        return {'error': 'Not available.'}, 403
+    ids = [int(i) for i in ((request.get_json(silent=True) or {}).get('ids') or [])[:5] if str(i).isdigit()]
+    saved = json.loads(card['greats_json'] or '{}')
+    missing = [i for i in ids if str(i) not in saved]
+    if missing:
+        quotes = [dict(q) for q in db.execute('SELECT * FROM great_quotes WHERE id = ANY(%s) AND active',
+                                              (missing,)).fetchall()]
+        for q in quotes:
+            q['coach_name'] = GREAT_COACHES.get(q['coach_key'], {}).get('name', q['coach_key'])
+            q['known_for'] = GREAT_COACHES.get(q['coach_key'], {}).get('known_for', '')
+        scores = json.loads(card['scores_json'] or '{}')
+        phases = build_phases(card['shot_type'], scores)
+        context = build_context(card['shot_type'], card['overall_score'], card['overall_label'],
+                                scores, phases, find_mistakes(scores, phases), chat_profile(user))
+        notes = explain_quotes(quotes, context)
+        if notes:
+            saved.update({str(k): v for k, v in notes.items()})
+            db.execute('UPDATE result_cards SET greats_json = %s WHERE token = %s', (json.dumps(saved), token))
+            db.commit()
+    db.close()
+    return {'notes': {i: saved[str(i)] for i in ids if str(i) in saved}}
+
 def chat_profile(user):
     """The player's profile for the coach chat, or None for a guest who
     hasn't filled one in."""
@@ -2171,6 +2226,57 @@ def admin_coach_action(content_id, action):
     db.commit()
     db.close()
     return redirect(url_for('admin_coaches'))
+
+@app.route('/admin/greats', methods=['GET', 'POST'])
+def admin_greats():
+    """From the greats: add real quotes from famous coaches, each with its
+    source, tagged to the metric it speaks to."""
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL:
+        return redirect(url_for('index'))
+    form = {k: request.form.get(k, '').strip() for k in
+            ('coach_key', 'quote', 'source', 'source_url', 'topic', 'shot_type')}
+    error = None
+    db = get_db()
+    if request.method == 'POST':
+        if not (form['quote'] and form['source']):
+            error = "Add the exact quote and where it's from (book and page, interview, or video)."
+        elif form['coach_key'] not in GREAT_COACHES or form['topic'] not in QUOTE_TOPICS or form['shot_type'] not in SHOT_TYPES:
+            error = "Pick a coach, topic and shot type from the lists."
+        elif request.form.get('real_confirmed') != 'yes':
+            error = "Confirm the quote is copied word for word from the source."
+        elif form['source_url'] and not safe_url(form['source_url']):
+            error = "The source link must be a full web address starting with https://"
+        else:
+            quote = form['quote'].strip().strip('"“”').strip()
+            db.execute(
+                '''INSERT INTO great_quotes (coach_key, quote, source, source_url, topic, shot_type)
+                   VALUES (%s, %s, %s, %s, %s, %s)''',
+                (form['coach_key'], quote[:1000], form['source'][:300], safe_url(form['source_url']),
+                 form['topic'], form['shot_type'] or None))
+            db.commit()
+            db.close()
+            flash(f"Added {GREAT_COACHES[form['coach_key']]['name']}'s quote on {form['topic']}.")
+            return redirect(url_for('admin_greats'))
+    quotes = db.execute('SELECT * FROM great_quotes ORDER BY active DESC, created_at DESC').fetchall()
+    counts = {k: sum(1 for q in quotes if q['coach_key'] == k and q['active']) for k in GREAT_COACHES}
+    db.close()
+    return render_template('admin_greats.html', user=user, quotes=quotes, form=form, error=error, counts=counts,
+                           coaches=GREAT_COACHES, topics=QUOTE_TOPICS, shot_types=SHOT_TYPES)
+
+@app.route('/admin/greats/<int:quote_id>/<action>', methods=['POST'])
+def admin_greats_action(quote_id, action):
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL or action not in ('pause', 'resume', 'delete'):
+        return redirect(url_for('index'))
+    db = get_db()
+    if action == 'delete':
+        db.execute('DELETE FROM great_quotes WHERE id = %s', (quote_id,))
+    else:
+        db.execute('UPDATE great_quotes SET active = %s WHERE id = %s', (action == 'resume', quote_id))
+    db.commit()
+    db.close()
+    return redirect(url_for('admin_greats'))
 
 def inactive_accounts(db):
     """Accounts that never did anything: no analyses, Point Play or shared
