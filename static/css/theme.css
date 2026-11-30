@@ -86,6 +86,10 @@ body{
   padding:8px 14px;border-radius:8px;transition:color .15s;
 }
 .nav-link:hover{color:var(--ink)}
+/* The plan link stands out from the other nav links. */
+.nav-link.nav-ace{color:#fff;background:linear-gradient(135deg,var(--accent-2),var(--accent-3));border-radius:999px;
+  padding:8px 16px;box-shadow:0 6px 16px -6px rgba(255,72,0,.55);margin-left:4px}
+.nav-link.nav-ace:hover{color:#fff;filter:brightness(1.06)}
 .nav-sub{font-size:11px;color:var(--muted-3);text-transform:uppercase;letter-spacing:.14em;margin-top:2px}
 
 /* ── Eyebrow / section markers ──────────────────────── */

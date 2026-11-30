@@ -184,7 +184,7 @@
       <a href="/progress" class="nav-link">Progress</a>
       <a href="/teams" class="nav-link">Teams</a>
       <a href="/challenge" class="nav-link">Challenge</a>
-      <a href="{{ url_for('account_plan') }}" class="nav-link">{{ 'My plan' if is_paid(user) else 'Go Ace' }}</a>
+      <a href="{{ url_for('account_plan') if is_paid(user) else url_for('pricing') }}" class="nav-link{{ '' if is_paid(user) else ' nav-ace' }}">{{ 'My plan' if is_paid(user) else '★ Go Ace' }}</a>
       {% if is_admin %}<a href="/admin/users" class="nav-link">Admin</a>{% endif %}
       <a href="/profile/edit" class="nav-link">Edit Profile</a>
       <a href="/logout" class="nav-link">Log Out</a>
@@ -192,7 +192,7 @@
       <a href="/progress" class="nav-link">Progress</a>
       <a href="/teams" class="nav-link">Teams</a>
       <a href="/challenge" class="nav-link">Challenge</a>
-      <a href="{{ url_for('pricing') }}" class="nav-link">Plans</a>
+      <a href="{{ url_for('pricing') }}" class="nav-link nav-ace">★ Go Ace</a>
       <a href="/login" class="nav-link">Sign In</a>
       <a href="/signup" class="nav-link">{{ 'Save Account' if user else 'Create Account' }}</a>
       {% endif %}
