@@ -213,6 +213,7 @@
   {% set chat_placeholder = 'Ask about this point…' %}
   {% set chat_chips = ['What should I have hit instead?', 'How do I build points better?', 'Give me a drill for this pattern'] %}
   {% include '_coach_chat.html' %}
+  {% if fresh %}{% include '_ace_popup.html' %}{% endif %}
   {% endif %}
 
   <script src="{{ url_for('static', filename='js/site.js') }}"></script>

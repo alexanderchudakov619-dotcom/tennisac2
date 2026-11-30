@@ -329,6 +329,7 @@
   {% set chat_placeholder = 'Ask about your ' ~ shot_type ~ '…' %}
   {% set chat_chips = ['What should I fix first?', 'Why was my lowest score so low?', 'Give me a drill for this week'] %}
   {% include '_coach_chat.html' %}
+  {% include '_ace_popup.html' %}
   {% endif %}
 
   <script src="{{ url_for('static', filename='js/site.js') }}"></script>

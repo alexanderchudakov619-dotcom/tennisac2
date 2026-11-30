@@ -1283,7 +1283,8 @@ def point_play():
                                trajectory_svg=trajectory_svg,
                                user=user,
                                chat_play_id=play['id'],
-                               pro_tips=pro_tips)
+                               pro_tips=pro_tips,
+                               fresh=True)
     db = get_db()
     quota = allowance(db, user, 'point_play')
     db.close()
