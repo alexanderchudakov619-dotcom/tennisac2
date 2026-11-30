@@ -124,6 +124,7 @@
 
 <section class="metrics-section">
     {% for m in get_flashed_messages() %}<p class="flash">{{ m }}</p>{% endfor %}
+    {% include '_trends.html' %}
     {% if history %}
         <div class="progress-grid">
             {% for item in history %}

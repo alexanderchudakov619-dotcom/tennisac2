@@ -22,6 +22,7 @@ import psycopg2.extras
 import psycopg2.pool
 from analysis.video_processor import process_video
 from analysis.pose_analysis import generate_feedback, build_phases, find_mistakes, SCORING_VERSION
+from analysis.progress import progress_summary, WINDOW, MEANINGFUL_CHANGE
 from analysis.greats import GREAT_COACHES, QUOTE_TOPICS, find_quotes, explain_quotes
 from analysis.coach_review import clean_review, summarize, agreement, VERDICT_LABELS, OVERALL_VERDICTS
 from analysis.coach_chat import build_context, build_point_context, clean_history, ask_coach
@@ -1388,7 +1389,9 @@ def load_history(user_id):
 @app.route('/progress')
 def progress():
     user = get_or_create_user()
-    return render_template('progress.html', user=user, player=user, history=load_history(user['id']),
+    history = load_history(user['id'])
+    return render_template('progress.html', user=user, player=user, history=history,
+                           trends=progress_summary(history), window=WINDOW, meaningful=MEANINGFUL_CHANGE,
                            point_plays=load_point_plays(user['id']))
 
 # ── Coach mode ────────────────────────────────────────────────────────────
@@ -1570,8 +1573,10 @@ def team_player(team_id, player_id):
     db.close()
     if not player:
         abort(404)
+    history = load_history(player_id)
     return render_template('progress.html', user=user, player=player, team=team,
-                           history=load_history(player_id), point_plays=load_point_plays(player_id))
+                           trends=progress_summary(history), window=WINDOW, meaningful=MEANINGFUL_CHANGE,
+                           history=history, point_plays=load_point_plays(player_id))
 
 @app.route('/teams/<int:team_id>/players/<int:player_id>/remove', methods=['POST'])
 def remove_player(team_id, player_id):
