@@ -28,6 +28,12 @@ L_KNEE, R_KNEE = 25, 26
 ANALYSIS_FPS = 15
 MAX_SECONDS = 30.0
 MIN_POSE_COVERAGE = 0.3
+# A standing player is about this many torso lengths tall (head to feet).
+BODY_TORSOS = 3.3
+# Below this share of the frame's height, the player is too small for
+# reliable measurements: the tracker loses the fast racquet wrist, and a
+# camera that far away is usually also high up, which shortens heights.
+SMALL_PLAYER = 0.33
 
 NO_PLAYER_MSG = ("We couldn't find a player clearly in that video. Film from the side or "
                  "behind with your whole body in frame, in decent light, and try again.")
@@ -113,8 +119,11 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
     opened = cap.isOpened()
     fps = cap.get(cv2.CAP_PROP_FPS) or 0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    ok, _ = cap.read() if opened else (False, None)
+    ok, first = cap.read() if opened else (False, None)
     cap.release()
+    # From a decoded frame, not the file's header: phone videos are often
+    # stored sideways with a rotate flag, and frames come out upright.
+    frame_h = first.shape[0] if ok else 0
     if not opened or not ok or fps <= 0:
         return {"error": "unreadable", "error_message": UNREADABLE_MSG}
     duration = total_frames / fps if total_frames else 0
@@ -134,6 +143,8 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
     torso = float(np.median([_torso_len(poses[i]) for i in tracked]))
     if torso < 5:
         return {"error": "no_player", "error_message": NO_PLAYER_MSG}
+    # How much of the frame's height the player fills (0-1).
+    player_size = min(1.0, torso * BODY_TORSOS / frame_h) if frame_h else None
     t = {i: i / fps for i in tracked}
 
     # --- Hitting hand: from the profile when we have it, otherwise the
@@ -311,6 +322,10 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
         "contact_times":        [round(t[c], 2) for c in contacts],
         "pose_coverage":        round(coverage, 2),
         "hitting_hand":         'Right' if side == 'R' else 'Left',
+        # Share of the frame's height the player fills, and whether that's
+        # too small to trust the measurements (see SMALL_PLAYER).
+        "player_size":          round(player_size, 2) if player_size is not None else None,
+        "far_camera":           player_size is not None and player_size < SMALL_PLAYER,
         # Heights in torso lengths above the hips.
         "contact_height_score": _mean(all_of('contact_height')),
         "contact_height_avg":   _mean(all_of('contact_height')),

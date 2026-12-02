@@ -252,6 +252,13 @@ textarea.input{resize:vertical}
 .dz-sub{color:var(--muted-3);font-size:12.5px;margin-top:6px;letter-spacing:.03em}
 .dropzone input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .tip{color:var(--muted-3);font-size:12.5px;margin-top:12px}
+.film-guide{margin-top:14px;background:#fff;border:1px solid var(--border-soft);border-radius:16px;padding:14px 18px;font-size:13.5px;color:var(--muted)}
+.film-guide summary{cursor:pointer;font-weight:700;color:var(--ink);font-size:14px}
+.film-guide ul{list-style:none;padding:0;margin:10px 0 0;display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}
+@media(max-width:560px){.film-guide ul{grid-template-columns:1fr}}
+.film-guide li{line-height:1.5;padding-left:22px;position:relative}
+.film-guide li::before{content:'✓';position:absolute;left:0;top:0;color:var(--good);font-weight:800}
+.film-guide b{color:var(--ink)}
 .hidden{display:none}
 
 /* ── Keyframes ───────────────────────────────────────── */
