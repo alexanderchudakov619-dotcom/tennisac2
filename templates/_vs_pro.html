@@ -26,6 +26,7 @@
   .vs-result.good{border-color:#7ed957;color:#c9f5ad;background:rgba(126,217,87,.1)}
   .vs-result.bad{border-color:#ff6b5b;color:#ffc2ba;background:rgba(255,107,91,.1)}
   .vs-result b{font-weight:900;letter-spacing:.04em}
+  .vs-angle{font-size:13.5px;line-height:1.5;color:var(--ok);background:var(--ok-bg);border-radius:12px;padding:9px 12px;margin:-8px 0 16px;max-width:640px}
   .vs-credit{font-size:12px;color:var(--muted-3);line-height:1.5;margin:10px 0 0}
   .vs-credit a{color:inherit}
   .vs-lock{display:grid;grid-template-columns:1fr 1fr;gap:12px;position:relative}
@@ -39,9 +40,10 @@
     <h2 class="vs-title">You vs <em>{{ pro.pro_name }}</em></h2>
     {% if vs.you %}
     <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your {{ pro.moment_name }} from this video next to {{ pro.pro_name }}'s at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
+    {% if pro.other_angle %}<p class="vs-angle">This photo was taken from a different angle than your video, so compare the measurements more than the picture. Filming from the side or from behind gives the closest match.</p>{% endif %}
     <div class="vs-grid">
       {% for side in ({'name': 'You', 'image': vs.you.image, 'callouts': vs.you.callouts, 'good': vs.you.result_good, 'result': vs.you.result},
-                      {'name': pro.pro_name, 'image': url_for('pro_photo_image', photo_id=pro.id), 'callouts': pro.callouts, 'good': pro.result_good, 'result': pro.result}) %}
+                      {'name': pro.pro_name, 'image': url_for('pro_photo_image', photo_id=pro.id, mirror=1 if pro.mirror else None), 'callouts': pro.callouts, 'good': pro.result_good, 'result': pro.result}) %}
       <article class="vs-panel">
         <div class="vs-head {{ 'good' if side.good else 'bad' }}"><span class="mark" aria-hidden="true">{{ '✓' if side.good else '✕' }}</span>{{ side.name }}</div>
         <img class="vs-img" src="{{ side.image }}" alt="{{ side.name }} at the {{ pro.moment_name }}, with numbered markers">
@@ -65,7 +67,7 @@
       </div>
     </div>
     {% endif %}
-    <p class="vs-credit">{{ pro.pro_name }} photo: {{ pro.photographer }}, {{ pro.tournament }}, {{ pro.event_date }} · {% if pro.license == 'Written permission' %}Used with permission{% else %}{{ pro.license }}{% endif %} · <a href="{{ pro.source_url }}" target="_blank" rel="noopener nofollow">Source</a>{% if pro.license.startswith('CC') %} · Markers added by TennisAC{% endif %}</p>
+    <p class="vs-credit">{{ pro.pro_name }} photo: {{ pro.photographer }}, {{ pro.tournament }}, {{ pro.event_date }} · {% if pro.license == 'Written permission' %}Used with permission{% else %}{{ pro.license }}{% endif %} · <a href="{{ pro.source_url }}" target="_blank" rel="noopener nofollow">Source</a>{% if pro.license.startswith('CC') %} · Markers added{% if pro.mirror %} and photo mirrored{% endif %} by TennisAC{% elif pro.mirror %} · Photo mirrored{% endif %}</p>
   </div>
 </section>
 {% endif %}

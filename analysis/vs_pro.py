@@ -211,6 +211,32 @@ RESULT_GOOD = {
 }
 
 
+def facing_angle(world):
+    """Which way the body faces the camera, from the 3D hip line: 0° is
+    facing the camera, ±180° facing away, and the sign says whether the
+    player faces the right (+) or left (-) of the picture. None when
+    there's no 3D estimate."""
+    if world is None:
+        return None
+    w = np.asarray(world, dtype=float)
+    hip = np.array([w[R_HIP][0] - w[L_HIP][0], w[R_HIP][2] - w[L_HIP][2]])
+    mid = (w[L_HIP] + w[R_HIP]) / 2
+    to_nose = np.array([w[NOSE][0] - mid[0], w[NOSE][2] - mid[2]])
+    forward = np.array([hip[1], -hip[0]])
+    if forward @ to_nose < 0:
+        forward = -forward
+    return float(math.degrees(math.atan2(forward[0], -forward[1])))
+
+
+def angle_gap(player, pro):
+    """How far apart two camera angles are, and whether mirroring the pro
+    photo brings them closer: (degrees apart, mirror?)."""
+    def wrap(d):
+        return abs((d + 180) % 360 - 180)
+    same, mirrored = wrap(player - pro), wrap(player + pro)
+    return (mirrored, True) if mirrored < same else (same, False)
+
+
 def result_line(callouts, shot_type, moment='contact'):
     """The RESULT bar under a picture, from its callouts."""
     bad = [c for c in callouts if not c['good']]
