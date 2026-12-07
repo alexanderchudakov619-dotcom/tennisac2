@@ -114,6 +114,51 @@ def _mean_fine(xs):
     return round(float(np.mean(xs)), 3) if xs else None
 
 
+def _wrist_height(pose, w, torso):
+    """How far a wrist is above the nose, in torso lengths (None if unseen)."""
+    return (pose[NOSE][1] - pose[w][1]) / torso if _visible(pose, NOSE, w) else None
+
+
+def _higher_wrist(pose):
+    return R_WRIST if pose[R_WRIST][1] <= pose[L_WRIST][1] else L_WRIST
+
+
+def _top_height(pose, torso):
+    hs = [h for h in (_wrist_height(pose, R_WRIST, torso), _wrist_height(pose, L_WRIST, torso)) if h is not None]
+    return max(hs) if hs else None
+
+
+# A hand this far above the nose (torso lengths) is "up": the toss or the
+# racquet reaching for the ball.
+HAND_UP = 0.3
+
+
+def _serve_contacts(poses, tracked, t, torso):
+    """Contact frame of each serve: in each stretch of frames with a hand
+    up above the head, the highest point in the last 0.3 s of it (the
+    racquet reaching up, after the toss arm has come down)."""
+    ups = [i for i in tracked if (_top_height(poses[i], torso) or -1) >= HAND_UP]
+    stretches = []
+    for i in ups:
+        # A short dropout (a blurred or missed frame) doesn't end a stretch.
+        if stretches and t[i] - t[stretches[-1][-1]] <= 0.35:
+            stretches[-1].append(i)
+        else:
+            stretches.append([i])
+    contacts = []
+    for s in stretches:
+        end = [i for i in s if t[i] >= t[s[-1]] - 0.3]
+        c = max(end, key=lambda i: _top_height(poses[i], torso))
+        if _top_height(poses[c], torso) < 0.5:
+            continue
+        # Two serves at least 1.5 s apart; closer stretches are one serve.
+        if contacts and t[c] - t[contacts[-1]] < 1.5:
+            contacts[-1] = c
+        else:
+            contacts.append(c)
+    return contacts
+
+
 def process_video(video_path, shot_type='serve', dominant_hand=None):
     cap = cv2.VideoCapture(video_path)
     opened = cap.isOpened()
@@ -171,13 +216,20 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
 
     # --- Find each swing's contact moment.
     if shot_type == 'serve':
-        # Serve contact is the hitting hand's highest point above the head.
-        idx = [i for i in tracked if _visible(poses[i], hit, NOSE)]
-        heights = [(poses[i][NOSE][1] - poses[i][hit][1]) / torso for i in idx]
-        peaks = _find_peaks([t[i] for i in idx], heights, min_value=0.6, min_gap=1.5)
-        contacts = [idx[p] for p in peaks]
-        if not contacts and idx and max(heights) > 0.3:
-            contacts = [idx[int(np.argmax(heights))]]
+        # Serve contact: the end of the stretch where a hand is up above the
+        # head. The toss arm goes up first (the trophy position), then the
+        # racquet hand takes over and peaks at contact, then everything
+        # drops. Read off whichever wrist is higher, not the left/right
+        # labels: filmed from behind, the tracker often swaps them, and
+        # the toss hand's peak would pass for contact.
+        contacts = _serve_contacts(poses, tracked, t, torso)
+        if contacts:
+            # The hitting wrist's label is the one up at contact.
+            votes = [_higher_wrist(poses[c]) for c in contacts]
+            hit = max(set(votes), key=votes.count)
+            toss = L_WRIST if hit == R_WRIST else R_WRIST
+            side = 'R' if hit == R_WRIST else 'L'
+            shoulder, elbow = (R_SHOULDER, R_ELBOW) if side == 'R' else (L_SHOULDER, L_ELBOW)
     else:
         # Groundstrokes: contact sits at the hand's peak speed.
         sp = wrist_speeds(hit)
@@ -250,21 +302,28 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
 
         # Serve toss: where the tossing hand peaks, relative to the hips.
         if shot_type == 'serve':
-            tw = [i for i in frames_between(t[c] - 1.5, t[c] - 0.15) if _visible(poses[i], toss, L_HIP, R_HIP)]
+            # The highest hand well before contact is the toss arm (by
+            # height, not label, as with contact). Ending 0.3 s before
+            # contact keeps the racquet hand's swing up out of it.
+            tw = [i for i in frames_between(t[c] - 1.5, t[c] - 0.3)
+                  if _visible(poses[i], L_HIP, R_HIP) and (_top_height(poses[i], torso) or -1) >= HAND_UP]
             if tw:
-                top = min(tw, key=lambda i: poses[i][toss][1])
+                top = max(tw, key=lambda i: _top_height(poses[i], torso))
+                up_hand = _higher_wrist(poses[top])
+                r_sh, r_el = (L_SHOULDER, L_ELBOW) if up_hand == R_WRIST else (R_SHOULDER, R_ELBOW)
                 m['trophy_frame'] = top
+                m['trophy_hand'] = 'Left' if up_hand == R_WRIST else 'Right'
                 hm = (poses[top][L_HIP][:2] + poses[top][R_HIP][:2]) / 2
-                m['toss_x'] = (poses[top][toss][0] - hm[0]) / torso
+                m['toss_x'] = (poses[top][up_hand][0] - hm[0]) / torso
 
                 # Trophy position: the toss arm's peak is when the hitting
                 # arm should be loaded, elbow at or above the shoulder.
                 # Highest elbow in a short window around it, before the
                 # racquet drop and swing up (when the elbow rises anyway).
                 trophy = [i for i in frames_between(t[top] - 0.15, min(t[top] + 0.15, t[c] - 0.2))
-                          if _visible(poses[i], shoulder, elbow)]
+                          if _visible(poses[i], r_sh, r_el)]
                 if trophy:
-                    m['trophy_elbow'] = max((poses[i][shoulder][1] - poses[i][elbow][1]) / torso for i in trophy)
+                    m['trophy_elbow'] = max((poses[i][r_sh][1] - poses[i][r_el][1]) / torso for i in trophy)
 
         # Head stability: how far the head moves relative to the shoulders
         # in the instant around contact.
@@ -325,9 +384,13 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
     key = with_height[len(with_height) // 2] if with_height else per_swing[0]
     # Each moment of that swing that "You vs the pros" can show.
     key_moments = {}
+    hand = 'Right' if side == 'R' else 'Left'
     for moment, frame in (('contact', key.get('frame')), ('trophy', key.get('trophy_frame')), ('finish', key.get('finish_frame'))):
         if frame is not None and poses[frame] is not None:
-            key_moments[moment] = {'frame': frame, 'pose': poses[frame].tolist(),
+            # The hitting arm's label in this frame (from behind, the
+            # tracker can swap left and right between moments).
+            key_moments[moment] = {'frame': frame, 'hand': key.get('trophy_hand', hand) if moment == 'trophy' else hand,
+                                   'pose': poses[frame].tolist(),
                                    'world': worlds[frame].tolist() if worlds[frame] is not None else None}
 
     toss_xs = all_of('toss_x')

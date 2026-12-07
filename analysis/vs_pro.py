@@ -211,6 +211,54 @@ RESULT_GOOD = {
 }
 
 
+def moment_ok(pose, hand, shot_type, moment):
+    """Whether a picture really shows the moment it's labeled with, so a
+    trophy position is never set next to a pro at contact. Serve moments
+    go by which hand is higher, not the left/right labels (filmed from
+    behind, the tracker can swap them):
+      contact: one hand reaching up, the other down at or below the
+               shoulders (the toss arm has come down);
+      trophy:  one hand up (the toss), the racquet hand up around the
+               shoulders or higher, not still down by the hip.
+    Groundstroke contact: the hitting hand below the head. Finish: the
+    hitting hand is tracked."""
+    if pose is None:
+        return False
+    pose = np.asarray(pose, dtype=float)
+    torso = _torso_len(pose)
+    if torso < 5 or not _vis(pose, NOSE):
+        return False
+
+    def height(w):
+        # Above the nose, in torso lengths.
+        return (pose[NOSE][1] - pose[w][1]) / torso if _vis(pose, w) else None
+
+    hit = L_WRIST if hand == 'Left' else R_WRIST
+    if shot_type == 'serve':
+        hs = [height(R_WRIST), height(L_WRIST)]
+        if moment == 'contact':
+            # Filmed from behind, the toss hand is often hidden in front
+            # of the body at contact: then its elbow says where it is.
+            for i, (w, e) in enumerate(((R_WRIST, R_ELBOW), (L_WRIST, L_ELBOW))):
+                if hs[i] is None and hs[1 - i] is not None:
+                    hs[i] = height(e)
+            if None in hs:
+                return False
+            return max(hs) >= 0.5 and min(hs) <= -0.3
+        if None in hs:
+            return False
+        top, other = max(hs), min(hs)
+        if moment == 'trophy':
+            return top >= 0.3 and other > -0.3
+        return False
+    if moment == 'contact':
+        h = height(hit)
+        return h is not None and h < 0
+    if moment == 'finish':
+        return height(hit) is not None
+    return False
+
+
 def facing_angle(world):
     """Which way the body faces the camera, from the 3D hip line: 0° is
     facing the camera, ±180° facing away, and the sign says whether the

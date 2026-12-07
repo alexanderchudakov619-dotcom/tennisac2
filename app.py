@@ -26,7 +26,7 @@ import psycopg2.pool
 from analysis.video_processor import process_video
 from analysis.pose_analysis import generate_feedback, build_phases, find_mistakes, SCORING_VERSION
 from analysis.progress import progress_summary, WINDOW, MEANINGFUL_CHANGE
-from analysis.vs_pro import (VS_SHOTS, MOMENTS, MOMENT_NAMES, measure as measure_contact, result_line,
+from analysis.vs_pro import (VS_SHOTS, MOMENTS, MOMENT_NAMES, measure as measure_contact, result_line, moment_ok,
                              draw as draw_contact, read_frame, facing_angle, angle_gap)
 from analysis.swing_analysis import detect_pose_image
 from analysis.greats import GREAT_COACHES, QUOTE_TOPICS, find_quotes, explain_quotes
@@ -463,6 +463,8 @@ def init_db():
     # Which way the pro faces the camera (see vs_pro.facing_angle), so a
     # player is shown a photo filmed from the same angle as their video.
     db.execute('ALTER TABLE pro_photos ADD COLUMN IF NOT EXISTS facing REAL')
+    # Whether the photo really shows its moment (see vs_pro.moment_ok).
+    db.execute('ALTER TABLE pro_photos ADD COLUMN IF NOT EXISTS moment_ok BOOLEAN')
     db.execute('''
         CREATE TABLE IF NOT EXISTS coach_reviews (
             id SERIAL PRIMARY KEY,
@@ -1190,8 +1192,11 @@ def analyze():
             # teaser), then the player's own frame at that same moment.
             paid = can(user, 'vs_pro')
             db = get_db()
-            facings = {m: facing_angle(k['world']) for m, k in metrics['key_moments'].items()}
-            pro_photo = find_pro_photo(db, shot_type, user['play_like'], facings if paid else None)
+            # Only moments the player's frame clearly shows: a trophy
+            # position is never set next to a pro at contact.
+            facings = {m: facing_angle(k['world']) for m, k in metrics['key_moments'].items()
+                       if moment_ok(k['pose'], k.get('hand', metrics.get('hitting_hand')), shot_type, m)}
+            pro_photo = find_pro_photo(db, shot_type, user['play_like'], facings if paid else None) if facings or not paid else None
             db.close()
             if pro_photo and paid:
                 try:
@@ -1260,7 +1265,9 @@ def analyze():
         pro_tips=pro_tips,
         ball_locked=fence_view and not can(user, 'ball_physics'),
         greats=greats,
-        vs={'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro')) else None,
+        vs=({'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro'))
+            # No pro photo of the same moment: say so rather than show a mismatch.
+            else {'missing': True} if shot_type in VS_SHOTS and can(user, 'vs_pro') else None),
         analyses_left=None if quota['left'] is None else quota['left'] - 1,
         analyses_limit=quota['limit'],
     )
@@ -2359,7 +2366,7 @@ def moment_picture(filepath, metrics, shot_type, moment):
     frame = read_frame(filepath, key['frame']) if key else None
     if frame is None:
         return None
-    callouts = measure_contact(key['pose'], key['world'], metrics.get('hitting_hand'), shot_type, moment)
+    callouts = measure_contact(key['pose'], key['world'], key.get('hand', metrics.get('hitting_hand')), shot_type, moment)
     jpg = draw_contact(frame, key['pose'], callouts, shot_type, moment=moment) if callouts else None
     if not jpg:
         return None
@@ -2374,12 +2381,14 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
     from about the same angle (mirrored if that's closer), the pro the
     player wants to play like, contact photos."""
     rows = db.execute('SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, '
-                      'license, callouts_json, facing FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
+                      'license, callouts_json, facing, moment_ok FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
                       (shot_type,)).fetchall()
     rows = [dict(r) for r in rows if facings is None or r['moment'] in facings]
+    backfill_facing(db, rows)
+    # Never a photo that doesn't really show its moment.
+    rows = [r for r in rows if r['moment_ok'] is not False]
     if not rows:
         return None
-    backfill_facing(db, rows)
     goal = (play_like or '').strip().lower()
 
     def is_goal(r):
@@ -2402,11 +2411,11 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
 SAME_ANGLE = 45
 
 def backfill_facing(db, rows):
-    """Photos added before camera angles were recorded: work out the angle
-    once from the starter photo file, and save it."""
+    """Photos added before camera angles and the moment check were
+    recorded: work them out once from the starter photo file, and save."""
     starters = {p['source_url']: p for p in load_starter_photos()}
     for r in rows:
-        if r['facing'] is not None or r['source_url'] not in starters:
+        if (r['facing'] is not None and r['moment_ok'] is not None) or r['source_url'] not in starters:
             continue
         image = cv2.imread(os.path.join(STARTER_DIR, starters[r['source_url']]['file']))
         if image is None:
@@ -2414,11 +2423,11 @@ def backfill_facing(db, rows):
         scale = min(1.0, 1600 / max(image.shape[:2]))
         if scale < 1:
             image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
-        _, world = detect_pose_image(image)
+        pose, world = detect_pose_image(image)
         r['facing'] = facing_angle(world)
-        if r['facing'] is not None:
-            db.execute('UPDATE pro_photos SET facing = %s WHERE id = %s', (r['facing'], r['id']))
-            db.commit()
+        r['moment_ok'] = moment_ok(pose, r['hand'], r['shot_type'], r['moment'])
+        db.execute('UPDATE pro_photos SET facing = %s, moment_ok = %s WHERE id = %s', (r['facing'], r['moment_ok'], r['id']))
+        db.commit()
 
 # Licenses that allow showing a photo in TennisAC with credit.
 PHOTO_LICENSES = ['CC BY 2.0', 'CC BY 3.0', 'CC BY 4.0', 'CC BY-SA 2.0', 'CC BY-SA 3.0', 'CC BY-SA 4.0',
@@ -2469,10 +2478,14 @@ def add_pro_photo(db, data, form):
     jpg = draw_contact(image, pose, callouts, form['shot_type'], moment=form['moment']) if callouts else None
     if not jpg:
         return "TennisAC couldn't read the player's body clearly in this photo. Use a clear, side-on photo with the whole body in view."
+    if not moment_ok(pose, form['hand'], form['shot_type'], form['moment']):
+        return {'contact': "This photo doesn't look like contact. For a serve, the racquet hand should be reaching up and the toss arm down.",
+                'trophy': "This photo doesn't look like the trophy position: the racquet hand should be up by the shoulders or head while the toss arm is up.",
+                'finish': "TennisAC couldn't find the hitting hand in this photo."}[form['moment']]
     db.execute(
         '''INSERT INTO pro_photos (pro_name, hand, shot_type, moment, tournament, event_date, photographer,
-                                  source_url, license, permission_note, image, callouts_json, facing)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+                                  source_url, license, permission_note, image, callouts_json, facing, moment_ok)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)''',
         (form['pro_name'][:120], form['hand'], form['shot_type'], form['moment'], form['tournament'][:160],
          form['event_date'][:60], form['photographer'][:160], safe_url(form['source_url']),
          form['license'], (form.get('permission_note') or '')[:300] or None, psycopg2.Binary(jpg), json.dumps(callouts),
@@ -2503,7 +2516,7 @@ def admin_pro_photos():
             return redirect(url_for('admin_pro_photos'))
     photos = [dict(r, callouts=json.loads(r['callouts_json'])) for r in db.execute(
         'SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, license, '
-        'permission_note, callouts_json, active FROM pro_photos ORDER BY active DESC, created_at DESC').fetchall()]
+        'permission_note, callouts_json, active, moment_ok FROM pro_photos ORDER BY active DESC, created_at DESC').fetchall()]
     have = {p['source_url'] for p in photos}
     starters_left = sum(1 for p in load_starter_photos() if p['source_url'] not in have)
     db.close()

@@ -132,6 +132,7 @@
                     {{ p.photographer }} · {{ p.license }} · <a href="{{ p.source_url }}" target="_blank" rel="noopener">source</a>
                     <ol>{% for c in p.callouts %}<li class="{{ '' if c.good else 'bad' }}">{{ c.title }} ({{ c.detail }})</li>{% endfor %}</ol>
                     {% if not p.active %}Paused{% endif %}
+                    {% if p.moment_ok == false %}<p class="bad">Not shown to players: this doesn't look like the {{ moment_names[p.moment] }}. Delete it.</p>{% endif %}
                 </div>
                 <div class="ph-actions">
                     <form method="POST" action="{{ url_for('admin_pro_photo_action', photo_id=p.id, action='resume' if not p.active else 'pause') }}"><button>{{ 'Resume' if not p.active else 'Pause' }}</button></form>

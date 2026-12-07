@@ -1,7 +1,14 @@
 {# "You vs the pros" (TennisAC Ace): the player's own frame at contact next
    to a real, credited photo of a pro at the same moment, measured the same
    way. The player's picture is only in this page, never saved. #}
-{% if vs %}{% set pro = vs.pro %}
+{% if vs and vs.missing %}
+<section class="vs-section" style="padding:34px 0">
+  <div class="wrap">
+    <h2 style="font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(28px,5vw,38px);margin:0 0 4px">You vs the pros</h2>
+    <p style="color:var(--muted);font-size:14.5px;line-height:1.6;margin:0;max-width:640px">No pro photo matches this moment of your swing yet, so there's no side-by-side this time. TennisAC only compares the same moment (your contact with a pro's contact, your trophy position with a pro's), and more pro photos are on the way.</p>
+  </div>
+</section>
+{% elif vs %}{% set pro = vs.pro %}
 <style>
   .vs-section{padding:34px 0}
   .vs-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(28px,5vw,38px);letter-spacing:-.01em;margin:0 0 4px}
