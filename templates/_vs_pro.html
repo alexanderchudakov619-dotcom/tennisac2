@@ -38,13 +38,13 @@
   <div class="wrap">
     <h2 class="vs-title">You vs <em>{{ pro.pro_name }}</em></h2>
     {% if vs.you %}
-    <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your contact from this video next to {{ pro.pro_name }} at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
+    <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your {{ pro.moment_name }} from this video next to {{ pro.pro_name }}'s at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
     <div class="vs-grid">
       {% for side in ({'name': 'You', 'image': vs.you.image, 'callouts': vs.you.callouts, 'good': vs.you.result_good, 'result': vs.you.result},
                       {'name': pro.pro_name, 'image': url_for('pro_photo_image', photo_id=pro.id), 'callouts': pro.callouts, 'good': pro.result_good, 'result': pro.result}) %}
       <article class="vs-panel">
         <div class="vs-head {{ 'good' if side.good else 'bad' }}"><span class="mark" aria-hidden="true">{{ '✓' if side.good else '✕' }}</span>{{ side.name }}</div>
-        <img class="vs-img" src="{{ side.image }}" alt="{{ side.name }} at contact, with numbered markers">
+        <img class="vs-img" src="{{ side.image }}" alt="{{ side.name }} at the {{ pro.moment_name }}, with numbered markers">
         <ol class="vs-calls">
           {% for c in side.callouts %}
           <li><span class="vs-num {{ 'good' if c.good else 'bad' }}" aria-label="{{ 'Good' if c.good else 'Needs work' }}">{{ c.n }}</span>
@@ -60,7 +60,7 @@
       <div class="blur" aria-hidden="true"></div>
       <div class="blur" aria-hidden="true" style="background:center/cover url('{{ url_for('pro_photo_image', photo_id=pro.id) }}')"></div>
       <div class="vs-lock-card">
-        <p>See your contact side by side with {{ pro.pro_name }}, marked and measured the same way.</p>
+        <p>See your {{ pro.moment_name }} side by side with {{ pro.pro_name }}'s, marked and measured the same way.</p>
         <a href="{{ url_for('pricing') }}">See Ace</a>
       </div>
     </div>

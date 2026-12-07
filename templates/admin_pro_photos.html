@@ -71,16 +71,22 @@
 
     <form method="POST" enctype="multipart/form-data" class="card">
         <h2>Add a photo</h2>
-        <p class="sub">Best: a side-on photo of the whole body right at contact. Only use photos whose license allows this with credit. On <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>, check the license box on the photo's page says CC BY, CC BY-SA or public domain (not "NC" or "ND"), or get written permission from the photographer.</p>
+        <p class="sub">Best: a side-on photo of the whole body at contact, at the trophy position (serve) or at the finish (forehand, backhand). Players see their own frame from the same moment. Only use photos whose license allows this with credit. On <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>, check the license box on the photo's page says CC BY, CC BY-SA or public domain (not "NC" or "ND"), or get written permission from the photographer.</p>
         <div class="field"><label for="photo">Photo <span>(JPEG or PNG, up to 15 MB)</span></label>
             <input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required></div>
-        <div class="grid3">
+        <div class="grid2">
             <div class="field"><label for="pro_name">Pro</label>
                 <input id="pro_name" name="pro_name" maxlength="120" required placeholder="e.g. Carlos Alcaraz" value="{{ form.pro_name or '' }}"></div>
             <div class="field"><label for="hand">Hits with</label>
                 <select id="hand" name="hand"><option{% if form.hand == 'Right' %} selected{% endif %}>Right</option><option{% if form.hand == 'Left' %} selected{% endif %}>Left</option></select></div>
             <div class="field"><label for="shot_type">Shot</label>
                 <select id="shot_type" name="shot_type">{% for s in shots %}<option value="{{ s }}"{% if form.shot_type == s %} selected{% endif %}>{{ s | title }}</option>{% endfor %}</select></div>
+            <div class="field"><label for="moment">Moment in the photo</label>
+                <select id="moment" name="moment">
+                    <option value="contact"{% if form.moment == 'contact' %} selected{% endif %}>Contact (any shot)</option>
+                    <option value="trophy"{% if form.moment == 'trophy' %} selected{% endif %}>Trophy position (serve)</option>
+                    <option value="finish"{% if form.moment == 'finish' %} selected{% endif %}>Finish / follow-through (forehand, backhand)</option>
+                </select></div>
         </div>
         <div class="grid2">
             <div class="field"><label for="tournament">Tournament</label>
@@ -110,7 +116,7 @@
             <div class="ph{{ '' if p.active else ' off' }}">
                 <img src="{{ url_for('pro_photo_image', photo_id=p.id) }}" alt="{{ p.pro_name }}">
                 <div class="ph-body">
-                    <b>{{ p.pro_name }}</b> · {{ p.shot_type }} · {{ p.hand }}-handed<br>
+                    <b>{{ p.pro_name }}</b> · {{ p.shot_type }}, {{ moment_names[p.moment] }} · {{ p.hand }}-handed<br>
                     {{ p.tournament }}, {{ p.event_date }}<br>
                     {{ p.photographer }} · {{ p.license }} · <a href="{{ p.source_url }}" target="_blank" rel="noopener">source</a>
                     <ol>{% for c in p.callouts %}<li class="{{ '' if c.good else 'bad' }}">{{ c.title }} ({{ c.detail }})</li>{% endfor %}</ol>

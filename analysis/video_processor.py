@@ -253,6 +253,7 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
             tw = [i for i in frames_between(t[c] - 1.5, t[c] - 0.15) if _visible(poses[i], toss, L_HIP, R_HIP)]
             if tw:
                 top = min(tw, key=lambda i: poses[i][toss][1])
+                m['trophy_frame'] = top
                 hm = (poses[top][L_HIP][:2] + poses[top][R_HIP][:2]) / 2
                 m['toss_x'] = (poses[top][toss][0] - hm[0]) / torso
 
@@ -306,6 +307,12 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
             if len(fin) >= 2:
                 m['finish_height'] = max(fin)
         m['frame'] = c
+        # Groundstroke finish: where the racquet hand ends up highest
+        # after contact.
+        if shot_type != 'serve':
+            fin_frames = [i for i in frames_between(t[c] + 0.1, t[c] + 0.7) if _visible(poses[i], hit)]
+            if fin_frames:
+                m['finish_frame'] = min(fin_frames, key=lambda i: poses[i][hit][1])
         per_swing.append(m)
 
     def all_of(key):
@@ -316,7 +323,12 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
     # or worst.
     with_height = sorted((s for s in per_swing if s.get('contact_height') is not None), key=lambda s: s['contact_height'])
     key = with_height[len(with_height) // 2] if with_height else per_swing[0]
-    key_frame = key['frame']
+    # Each moment of that swing that "You vs the pros" can show.
+    key_moments = {}
+    for moment, frame in (('contact', key.get('frame')), ('trophy', key.get('trophy_frame')), ('finish', key.get('finish_frame'))):
+        if frame is not None and poses[frame] is not None:
+            key_moments[moment] = {'frame': frame, 'pose': poses[frame].tolist(),
+                                   'world': worlds[frame].tolist() if worlds[frame] is not None else None}
 
     toss_xs = all_of('toss_x')
     toss_std = round(float(np.std(toss_xs)), 3) if len(toss_xs) >= 2 else None
@@ -332,9 +344,7 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
         "hitting_hand":         'Right' if side == 'R' else 'Left',
         # The contact moment drawn next to a pro: frame number, and the
         # tracked body there (pixels, and 3D when available).
-        "key_frame":            key_frame,
-        "key_pose":             poses[key_frame].tolist(),
-        "key_world":            worlds[key_frame].tolist() if worlds[key_frame] is not None else None,
+        "key_moments":          key_moments,
         # Share of the frame's height the player fills, and whether that's
         # too small to trust the measurements (see SMALL_PLAYER).
         "player_size":          round(player_size, 2) if player_size is not None else None,

@@ -72,108 +72,156 @@ def _trustworthy(pose, torso):
             and np.linalg.norm(pose[L_SHOULDER][:2] - pose[R_SHOULDER][:2]) / torso <= 1.2)
 
 
-def measure(pose, world, hand, shot_type):
-    """Numbered callouts for one picture at contact: each {n, joint, good,
-    title, detail}. Only what's visible in the picture is measured."""
+# The moments a picture can show, per shot. Most pro photos are taken at
+# the trophy position (serve) or the finish (groundstrokes), not contact.
+MOMENTS = {'serve': ('contact', 'trophy'), 'forehand': ('contact', 'finish'), 'backhand': ('contact', 'finish')}
+MOMENT_NAMES = {'contact': 'contact', 'trophy': 'trophy position', 'finish': 'finish'}
+
+# Serve-contact cutoffs, calibrated so tour players photographed at
+# contact come out green: the elbow is slightly bent at impact, and the
+# body leans into the court.
+SERVE_REACH_PCT = 80
+SERVE_ELBOW = 145
+SERVE_LEAN = 30
+
+
+def measure(pose, world, hand, shot_type, moment='contact'):
+    """Numbered callouts for one picture at a moment of the stroke: each
+    {n, key, joint, good, title, detail}. Only what's visible and
+    believable in the picture is measured."""
     if pose is None:
         return []
     pose = np.asarray(pose, dtype=float)
     world = np.asarray(world, dtype=float) if world is not None else None
     right = hand != 'Left'
     sh, el, wr = (R_SHOULDER, R_ELBOW, R_WRIST) if right else (L_SHOULDER, L_ELBOW, L_WRIST)
+    tsh, tel, twr = (L_SHOULDER, L_ELBOW, L_WRIST) if right else (R_SHOULDER, R_ELBOW, R_WRIST)
     torso = _torso_len(pose)
     if torso < 5 or not _vis(pose, L_SHOULDER, R_SHOULDER, L_HIP, R_HIP) or not _trustworthy(pose, torso):
         return []
     pts = world if world is not None else pose[:, :2]
     hip_mid = (pose[L_HIP][:2] + pose[R_HIP][:2]) / 2
     sh_mid = (pose[L_SHOULDER][:2] + pose[R_SHOULDER][:2]) / 2
+    up = sh_mid - hip_mid
+    lean = math.degrees(math.atan2(abs(up[0]), max(-up[1], 1e-6)))
     out = []
 
-    def add(joint, good, title, detail):
-        out.append({'n': len(out) + 1, 'joint': joint, 'good': good, 'title': title, 'detail': detail})
+    def add(key, joint, good, title, detail):
+        out.append({'n': len(out) + 1, 'key': key, 'joint': joint, 'good': good, 'title': title, 'detail': detail})
 
-    # 1. Contact height
-    if _vis(pose, sh, el, wr, L_HIP, R_HIP) and _limb_ok(pose, el, wr, 'forearm', torso):
-        reach = (hip_mid[1] - pose[wr][1]) / torso
-        if shot_type == 'serve':
-            pct = max(0, min(100, round(reach / FULL_REACH * 100)))
-            if pct >= 90:
-                add(wr, True, 'Contact at full reach', f'about {pct}% of full reach')
-            else:
-                add(wr, False, 'Contact below full reach', f'about {pct}% of full reach')
-        elif reach < 0.15:
-            add(wr, False, 'Contact below the waist', 'taken low on the body')
-        elif reach > 1.05:
-            add(wr, False, 'Contact above the shoulder', 'taken high on the body')
-        else:
-            add(wr, True, 'Contact between waist and chest', 'the strike zone')
+    def arm_ok(s, e, w):
+        return _vis(pose, s, e, w) and _limb_ok(pose, s, e, 'upper_arm', torso) and _limb_ok(pose, e, w, 'forearm', torso)
 
-    # 2. Hitting arm
-    if _vis(pose, sh, el, wr) and _limb_ok(pose, sh, el, 'upper_arm', torso) and _limb_ok(pose, el, wr, 'forearm', torso):
-        elbow = _angle(pts[sh], pts[el], pts[wr])
-        if elbow is not None:
-            if shot_type == 'serve':
-                good = elbow >= 155
-                add(el, good, 'Arm almost straight' if good else 'Arm bent at contact', _about(elbow) + ' at the elbow')
-            else:
-                good = elbow >= EXTENDED[shot_type]
-                add(el, good, 'Arm extended through contact' if good else 'Arm jammed at contact', _about(elbow) + ' at the elbow')
-
-    # 3. Body: how far the trunk leans off vertical (in the picture).
-    if _vis(pose, L_SHOULDER, R_SHOULDER, L_HIP, R_HIP):
-        up = sh_mid - hip_mid
-        tilt = math.degrees(math.atan2(abs(up[0]), max(-up[1], 1e-6)))
-        joint = R_SHOULDER if right else L_SHOULDER
-        if shot_type == 'serve':
-            good = tilt <= 25
-            add(joint, good, 'Tall and stretched up' if good else 'Bent over at contact', _about(tilt) + ' of lean')
-        else:
-            good = tilt <= 20
-            add(joint, good, 'Balanced and upright' if good else 'Leaning off the shot', _about(tilt) + ' of lean')
-
-    # 4. Legs: the straighter leg on the serve (leg drive), the more bent
-    # one on groundstrokes (loaded and low).
     knees = []
     for hp, kn, an in ((L_HIP, L_KNEE, L_ANKLE), (R_HIP, R_KNEE, R_ANKLE)):
         if _vis(pose, hp, kn, an) and _limb_ok(pose, hp, kn, 'thigh', torso) and _limb_ok(pose, kn, an, 'shin', torso):
             a = _angle(pts[hp], pts[kn], pts[an])
             if a is not None:
                 knees.append((a, kn))
-    if knees:
-        if shot_type == 'serve':
-            knee, joint = max(knees)
-            good = knee >= 155
-            add(joint, good, 'Legs driven up (leg drive)' if good else 'Knees still bent at contact', _about(knee) + ' at the knee')
-        else:
+
+    if moment == 'trophy':
+        # Toss arm up and straight, legs loaded, shoulders tilted up toward
+        # the toss. (No hitting-elbow check: in photos of tour players at
+        # the toss, the hitting elbow is usually still below the shoulder,
+        # so "elbow dropped" would mark the pros wrong.)
+        if arm_ok(tsh, tel, twr):
+            straight = _angle(pts[tsh], pts[tel], pts[twr]) or 0
+            high = pose[twr][1] < pose[tsh][1] - .5 * torso
+            good = straight >= 150 and high
+            add('toss', twr, good, 'Toss arm up and straight' if good else 'Toss arm low or bent', _about(straight) + ' at the elbow')
+        if knees:
             knee, joint = min(knees)
-            good = knee <= 165
-            add(joint, good, 'Knees flexed and loaded' if good else 'Standing tall, legs straight', _about(knee) + ' at the knee')
+            good = knee <= 155
+            add('legs', joint, good, 'Knees bent, legs loaded' if good else 'Legs straight, not loaded', _about(knee) + ' at the knee')
+        if _vis(pose, L_SHOULDER, R_SHOULDER):
+            dx, dy = pose[sh][0] - pose[tsh][0], pose[sh][1] - pose[tsh][1]
+            tilt = math.degrees(math.atan2(dy, abs(dx) or 1e-6))  # > 0: toss shoulder higher
+            good = tilt >= 10
+            add('tilt', tsh, good, 'Shoulders tilted up toward the toss' if good else 'Shoulders level, little tilt',
+                _about(max(0, tilt)) + ' of tilt')
+    elif moment == 'finish':
+        # Racquet hand finishing over the shoulder, balanced, still down.
+        if _vis(pose, wr, L_SHOULDER, R_SHOULDER) and _limb_ok(pose, el, wr, 'forearm', torso):
+            good = pose[wr][1] < sh_mid[1]
+            add('finish', wr, good, 'Finish over the shoulder' if good else 'Short finish, below the shoulder',
+                'full follow-through' if good else 'the swing stops early')
+        # Tour players finish leaning up to ~30° (one-handed backhands most).
+        add('balance', sh, lean <= 30, 'Balanced finish' if lean <= 30 else 'Falling off the shot', _about(lean) + ' of lean')
+        if knees:
+            knee, joint = min(knees)
+            good = knee <= 170
+            add('legs', joint, good, 'Stayed down through the shot' if good else 'Stood up out of the shot', _about(knee) + ' at the knee')
+    else:
+        # Contact: height, hitting arm, trunk, legs.
+        if _vis(pose, sh, el, wr, L_HIP, R_HIP) and _limb_ok(pose, el, wr, 'forearm', torso):
+            reach = (hip_mid[1] - pose[wr][1]) / torso
+            if shot_type == 'serve':
+                pct = max(0, min(100, round(reach / FULL_REACH * 100)))
+                good = pct >= SERVE_REACH_PCT
+                add('height', wr, good, 'Contact at full reach' if good else 'Contact below full reach', f'about {pct}% of full reach')
+            elif reach < 0.15:
+                add('height', wr, False, 'Contact below the waist', 'taken low on the body')
+            elif reach > 1.05:
+                add('height', wr, False, 'Contact above the shoulder', 'taken high on the body')
+            else:
+                add('height', wr, True, 'Contact between waist and chest', 'the strike zone')
+        if arm_ok(sh, el, wr):
+            elbow = _angle(pts[sh], pts[el], pts[wr])
+            if elbow is not None:
+                if shot_type == 'serve':
+                    good = elbow >= SERVE_ELBOW
+                    add('arm', el, good, 'Arm extended up' if good else 'Arm bent at contact', _about(elbow) + ' at the elbow')
+                else:
+                    good = elbow >= EXTENDED[shot_type]
+                    add('arm', el, good, 'Arm extended through contact' if good else 'Arm jammed at contact', _about(elbow) + ' at the elbow')
+        joint = R_SHOULDER if right else L_SHOULDER
+        if shot_type == 'serve':
+            good = lean <= SERVE_LEAN
+            add('body', joint, good, 'Tall and stretched up' if good else 'Bent over at contact', _about(lean) + ' of lean')
+        else:
+            good = lean <= 20
+            add('body', joint, good, 'Balanced and upright' if good else 'Leaning off the shot', _about(lean) + ' of lean')
+        if knees:
+            if shot_type == 'serve':
+                knee, joint = max(knees)
+                good = knee >= 155
+                add('legs', joint, good, 'Legs driven up (leg drive)' if good else 'Knees still bent at contact', _about(knee) + ' at the knee')
+            else:
+                knee, joint = min(knees)
+                good = knee <= 165
+                add('legs', joint, good, 'Knees flexed and loaded' if good else 'Standing tall, legs straight', _about(knee) + ' at the knee')
     return out if len(out) >= MIN_CALLOUTS else []
 
 
+# What each problem costs, by callout, for the RESULT bar.
 RESULT_BAD = {
-    'serve': {1: 'less height', 2: 'less power', 3: 'less upward drive', 4: 'less leg power'},
-    'forehand': {1: 'less control', 2: 'less power', 3: 'less balance', 4: 'less leg power'},
-    'backhand': {1: 'less control', 2: 'less power', 3: 'less balance', 4: 'less leg power'},
+    'height': 'less height', 'arm': 'less power', 'body': 'less upward drive', 'legs': 'less leg power',
+    'toss': 'a less reliable toss', 'tilt': 'less upward reach',
+    'finish': 'less racquet speed', 'balance': 'less balance',
 }
 RESULT_GOOD = {
-    'serve': 'More height, more power, more margin.',
-    'forehand': 'Clean contact, more power and control.',
-    'backhand': 'Clean contact, more power and control.',
+    ('serve', 'contact'): 'More height, more power, more margin.',
+    ('serve', 'trophy'): 'Loaded and ready: more height and power to come.',
+    ('forehand', 'contact'): 'Clean contact, more power and control.',
+    ('backhand', 'contact'): 'Clean contact, more power and control.',
+    ('forehand', 'finish'): 'Full, balanced finish: more speed and control.',
+    ('backhand', 'finish'): 'Full, balanced finish: more speed and control.',
 }
 
 
-def result_line(callouts, shot_type):
+def result_line(callouts, shot_type, moment='contact'):
     """The RESULT bar under a picture, from its callouts."""
     bad = [c for c in callouts if not c['good']]
     if not bad:
-        return True, RESULT_GOOD[shot_type]
-    words = [RESULT_BAD[shot_type][c['n']] for c in bad if c['n'] in RESULT_BAD[shot_type]]
-    words = list(dict.fromkeys(words))  # no repeats
+        return True, RESULT_GOOD.get((shot_type, moment), 'Tour-level shape.')
+    # Groundstroke contact height costs control rather than height.
+    words = ['less control' if c['key'] == 'height' and shot_type != 'serve' else RESULT_BAD.get(c.get('key'), '')
+             for c in bad]
+    words = [w for w in dict.fromkeys(words) if w]  # no repeats
     return False, (', '.join(words).capitalize() + ', higher error risk.') if words else 'Room to improve.'
 
 
-def draw(image, pose, callouts, shot_type, max_h=720):
+def draw(image, pose, callouts, shot_type, max_h=720, moment='contact'):
     """The picture cropped around the player, with the skeleton and a
     numbered marker on each callout's joint. Returns JPEG bytes."""
     pose = np.asarray(pose, dtype=float)
@@ -187,7 +235,7 @@ def draw(image, pose, callouts, shot_type, max_h=720):
     # Room around the body, and extra above it on the serve for the
     # racquet and ball.
     x0, x1 = x0 - .35 * bw - 20, x1 + .35 * bw + 20
-    y0, y1 = y0 - (.45 if shot_type == 'serve' else .2) * bh - 20, y1 + .12 * bh + 20
+    y0, y1 = y0 - (.45 if shot_type == 'serve' or moment == 'finish' else .2) * bh - 20, y1 + .12 * bh + 20
     x0, y0, x1, y1 = int(max(0, x0)), int(max(0, y0)), int(min(w, x1)), int(min(h, y1))
     crop = image[y0:y1, x0:x1].copy()
     # Same height for both pictures; small players are enlarged, up to 2.5x.
