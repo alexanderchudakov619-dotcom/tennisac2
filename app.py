@@ -4,6 +4,7 @@ import uuid
 import secrets
 import hashlib
 import hmac
+import base64
 import json
 import traceback
 import threading
@@ -15,6 +16,8 @@ import urllib.error
 import urllib.parse
 from contextlib import contextmanager
 from datetime import timedelta, datetime, timezone
+import cv2
+import numpy as np
 import psycopg2
 from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadData
@@ -23,6 +26,8 @@ import psycopg2.pool
 from analysis.video_processor import process_video
 from analysis.pose_analysis import generate_feedback, build_phases, find_mistakes, SCORING_VERSION
 from analysis.progress import progress_summary, WINDOW, MEANINGFUL_CHANGE
+from analysis.vs_pro import VS_SHOTS, measure as measure_contact, result_line, draw as draw_contact, read_frame
+from analysis.swing_analysis import detect_pose_image
 from analysis.greats import GREAT_COACHES, QUOTE_TOPICS, find_quotes, explain_quotes
 from analysis.coach_review import clean_review, summarize, agreement, VERDICT_LABELS, OVERALL_VERDICTS
 from analysis.coach_chat import build_context, build_point_context, clean_history, ask_coach
@@ -428,6 +433,29 @@ def init_db():
     # The AI's notes on how each quote applies to a result, saved so a
     # reload doesn't pay for them again: {quote_id: note}.
     db.execute('ALTER TABLE result_cards ADD COLUMN IF NOT EXISTS greats_json TEXT')
+
+    # "You vs the pros": real photos of pros at contact, each with its
+    # tournament, date, photographer, source and license (see
+    # analysis/vs_pro.py). image is the marked-up JPEG; callouts_json the
+    # measurements drawn on it.
+    db.execute('''
+        CREATE TABLE IF NOT EXISTS pro_photos (
+            id SERIAL PRIMARY KEY,
+            pro_name TEXT NOT NULL,
+            hand TEXT NOT NULL,
+            shot_type TEXT NOT NULL,
+            tournament TEXT NOT NULL,
+            event_date TEXT NOT NULL,
+            photographer TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            license TEXT NOT NULL,
+            permission_note TEXT,
+            image BYTEA NOT NULL,
+            callouts_json TEXT NOT NULL,
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
     db.execute('''
         CREATE TABLE IF NOT EXISTS coach_reviews (
             id SERIAL PRIMARY KEY,
@@ -1149,6 +1177,12 @@ def analyze():
                 print("[TennisAC] Ball physics failed on /analyze:\n" + traceback.format_exc())
                 ball_physics = None
             timing['ball'] = round(time.time() - started - timing['pose'], 1)
+        you_vs = None
+        if not metrics.get('error') and shot_type in VS_SHOTS and can(user, 'vs_pro') and metrics.get('key_pose'):
+            try:
+                you_vs = contact_picture(filepath, metrics, shot_type)
+            except Exception:
+                print("[TennisAC] You-vs-pro picture failed:\n" + traceback.format_exc(), flush=True)
     # How long each step took, in Render's logs, to see what makes people wait.
     print(f"[TennisAC] /analyze timing: shot={shot_type} upload={timing['upload_mb']}MB "
           f"pose={timing['pose']}s ball={timing.get('ball', 0)}s fence={fence_view} "
@@ -1195,6 +1229,7 @@ def analyze():
     db.commit()
     pro_tips = find_pro_tips(db, topics_for_shot(feedback['scores']), shot_type)
     greats = find_quotes(db, topics_for_shot(feedback['scores']), shot_type)
+    pro_photo = find_pro_photo(db, shot_type, user['play_like']) if shot_type in VS_SHOTS else None
     db.close()
 
     return render_template(
@@ -1211,6 +1246,7 @@ def analyze():
         pro_tips=pro_tips,
         ball_locked=fence_view and not can(user, 'ball_physics'),
         greats=greats,
+        vs={'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro')) else None,
         analyses_left=None if quota['left'] is None else quota['left'] - 1,
         analyses_limit=quota['limit'],
     )
@@ -2300,6 +2336,126 @@ def admin_greats_action(quote_id, action):
     db.commit()
     db.close()
     return redirect(url_for('admin_greats'))
+
+def contact_picture(filepath, metrics, shot_type):
+    """The player's own frame at contact, measured and marked up for "You
+    vs the pros". Shown once on the results page and never saved."""
+    frame = read_frame(filepath, metrics['key_frame'])
+    if frame is None:
+        return None
+    callouts = measure_contact(metrics['key_pose'], metrics['key_world'], metrics.get('hitting_hand'), shot_type)
+    jpg = draw_contact(frame, metrics['key_pose'], callouts, shot_type) if callouts else None
+    if not jpg:
+        return None
+    good, line = result_line(callouts, shot_type)
+    return {'image': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode(), 'callouts': callouts,
+            'result_good': good, 'result': line}
+
+def find_pro_photo(db, shot_type, play_like):
+    """A pro photo for this shot: of the pro the player wants to play like
+    when there is one, otherwise any active one."""
+    rows = db.execute('SELECT id, pro_name, hand, shot_type, tournament, event_date, photographer, source_url, '
+                      'license, callouts_json FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
+                      (shot_type,)).fetchall()
+    if not rows:
+        return None
+    goal = (play_like or '').strip().lower()
+    match = next((r for r in rows if goal and (goal in r['pro_name'].lower()
+                  or any(part in goal for part in r['pro_name'].lower().split() if len(part) > 3))), None)
+    photo = dict(match or rows[0])
+    photo['callouts'] = json.loads(photo['callouts_json'])
+    photo['result_good'], photo['result'] = result_line(photo['callouts'], shot_type)
+    photo['is_goal'] = match is not None
+    return photo
+
+# Licenses that allow showing a photo in TennisAC with credit.
+PHOTO_LICENSES = ['CC BY 2.0', 'CC BY 3.0', 'CC BY 4.0', 'CC BY-SA 2.0', 'CC BY-SA 3.0', 'CC BY-SA 4.0',
+                  'CC0', 'Public domain', 'Written permission']
+PHOTO_MAX_BYTES = 15 * 1024 * 1024
+
+@app.route('/pro-photo/<int:photo_id>.jpg')
+def pro_photo_image(photo_id):
+    db = get_db()
+    row = db.execute('SELECT image FROM pro_photos WHERE id = %s', (photo_id,)).fetchone()
+    db.close()
+    if not row:
+        abort(404)
+    resp = app.response_class(bytes(row['image']), mimetype='image/jpeg')
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+@app.route('/admin/pro-photos', methods=['GET', 'POST'])
+def admin_pro_photos():
+    """Pro photo library for "You vs the pros": upload a photo of a pro at
+    contact with its tournament, date, photographer, source and license.
+    TennisAC measures the body in it the same way as a player's video."""
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL:
+        return redirect(url_for('index'))
+    form = {k: request.form.get(k, '').strip() for k in
+            ('pro_name', 'hand', 'shot_type', 'tournament', 'event_date', 'photographer', 'source_url',
+             'license', 'permission_note')}
+    error = None
+    db = get_db()
+    if request.method == 'POST':
+        file = request.files.get('photo')
+        data = file.read(PHOTO_MAX_BYTES + 1) if file else b''
+        if not all(form[k] for k in ('pro_name', 'tournament', 'event_date', 'photographer', 'source_url')) or not data:
+            error = 'Add the photo, the pro, the tournament, the date, the photographer and the source link.'
+        elif form['hand'] not in ('Right', 'Left') or form['shot_type'] not in VS_SHOTS or form['license'] not in PHOTO_LICENSES:
+            error = 'Pick the hand, shot and license from the lists.'
+        elif form['license'] == 'Written permission' and not form['permission_note']:
+            error = 'Note how you got permission (e.g. "Email from the photographer, Dec 2026").'
+        elif not safe_url(form['source_url']):
+            error = 'The source link must be a full web address starting with https://'
+        elif len(data) > PHOTO_MAX_BYTES:
+            error = 'That photo is over 15 MB.'
+        else:
+            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            if image is None:
+                error = "That file isn't a photo TennisAC can read. Use a JPEG or PNG."
+            else:
+                scale = min(1.0, 1600 / max(image.shape[:2]))
+                if scale < 1:
+                    image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
+                pose, world = detect_pose_image(image)
+                callouts = measure_contact(pose, world, form['hand'], form['shot_type']) if pose is not None else []
+                jpg = draw_contact(image, pose, callouts, form['shot_type']) if callouts else None
+                if not jpg:
+                    error = "TennisAC couldn't read the player's body clearly in this photo. Use a clear, side-on photo with the whole body in view."
+                else:
+                    db.execute(
+                        '''INSERT INTO pro_photos (pro_name, hand, shot_type, tournament, event_date, photographer,
+                                                  source_url, license, permission_note, image, callouts_json)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+                        (form['pro_name'][:120], form['hand'], form['shot_type'], form['tournament'][:160],
+                         form['event_date'][:60], form['photographer'][:160], safe_url(form['source_url']),
+                         form['license'], form['permission_note'][:300] or None, psycopg2.Binary(jpg),
+                         json.dumps(callouts)))
+                    db.commit()
+                    db.close()
+                    flash(f"Added {form['pro_name']}'s {form['shot_type']} photo. Check the markers below look right.")
+                    return redirect(url_for('admin_pro_photos'))
+    photos = [dict(r, callouts=json.loads(r['callouts_json'])) for r in db.execute(
+        'SELECT id, pro_name, hand, shot_type, tournament, event_date, photographer, source_url, license, '
+        'permission_note, callouts_json, active FROM pro_photos ORDER BY active DESC, created_at DESC').fetchall()]
+    db.close()
+    return render_template('admin_pro_photos.html', user=user, photos=photos, form=form, error=error,
+                           licenses=PHOTO_LICENSES, shots=VS_SHOTS)
+
+@app.route('/admin/pro-photos/<int:photo_id>/<action>', methods=['POST'])
+def admin_pro_photo_action(photo_id, action):
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL or action not in ('pause', 'resume', 'delete'):
+        return redirect(url_for('index'))
+    db = get_db()
+    if action == 'delete':
+        db.execute('DELETE FROM pro_photos WHERE id = %s', (photo_id,))
+    else:
+        db.execute('UPDATE pro_photos SET active = %s WHERE id = %s', (action == 'resume', photo_id))
+    db.commit()
+    db.close()
+    return redirect(url_for('admin_pro_photos'))
 
 def inactive_accounts(db):
     """Accounts that never did anything: no analyses, Point Play or shared

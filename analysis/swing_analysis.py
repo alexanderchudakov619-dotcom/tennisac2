@@ -97,6 +97,39 @@ def _load_landmarker():
         return None
 
 
+def detect_pose_image(bgr):
+    """Pose of the biggest person in one photo (e.g. a pro photo for the
+    side-by-side). Returns (pose, world) like track_pose_detailed's
+    entries, or (None, None) if no body was found or tracking isn't
+    available on this server."""
+    if not os.path.exists(MODEL_PATH):
+        return None, None
+    try:
+        _preload_gl_stubs()
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions, vision
+        landmarker = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=MODEL_PATH),
+            running_mode=vision.RunningMode.IMAGE, num_poses=2, min_pose_detection_confidence=0.5))
+    except Exception:
+        print("[TennisAC] Pose tracking unavailable:\n" + traceback.format_exc())
+        return None, None
+    h, w = bgr.shape[:2]
+    try:
+        result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)))
+    finally:
+        landmarker.close()
+    best, best_world = None, None
+    for k, lms in enumerate(result.pose_landmarks):
+        arr = np.array([[lm.x * w, lm.y * h, lm.visibility if -0.02 <= lm.x <= 1.02 and -0.02 <= lm.y <= 1.02 else 0.0]
+                        for lm in lms])
+        if best is None or _torso_len(arr) > _torso_len(best):
+            best = arr
+            wl = result.pose_world_landmarks[k] if k < len(result.pose_world_landmarks) else None
+            best_world = np.array([[lm.x, lm.y, lm.z] for lm in wl]) if wl else None
+    return best, best_world
+
+
 def _torso_len(p):
     sh = (p[L_SHOULDER][:2] + p[R_SHOULDER][:2]) / 2
     hp = (p[L_HIP][:2] + p[R_HIP][:2]) / 2

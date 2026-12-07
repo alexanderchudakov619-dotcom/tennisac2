@@ -1,0 +1,71 @@
+{# "You vs the pros" (TennisAC Ace): the player's own frame at contact next
+   to a real, credited photo of a pro at the same moment, measured the same
+   way. The player's picture is only in this page, never saved. #}
+{% if vs %}{% set pro = vs.pro %}
+<style>
+  .vs-section{padding:34px 0}
+  .vs-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(28px,5vw,38px);letter-spacing:-.01em;margin:0 0 4px}
+  .vs-title em{font-style:normal;color:var(--accent)}
+  .vs-sub{color:var(--muted);font-size:14.5px;line-height:1.6;margin:0 0 18px;max-width:640px}
+  .vs-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:360px){.vs-grid{grid-template-columns:1fr}}
+  .vs-panel{background:#111;border-radius:18px;overflow:hidden;display:flex;flex-direction:column;color:#fff}
+  .vs-head{display:flex;align-items:center;gap:8px;padding:10px 14px;font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(15px,2.6vw,21px);letter-spacing:.04em;text-transform:uppercase}
+  .vs-head.good{background:#4a9b1f}
+  .vs-head.bad{background:#c8362b}
+  .vs-head .mark{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:5px;background:rgba(255,255,255,.22);font-size:14px}
+  .vs-img{display:block;width:100%;aspect-ratio:3/4;object-fit:contain;background:#111}
+  .vs-calls{list-style:none;margin:0;padding:12px 14px 4px;display:flex;flex-direction:column;gap:9px;flex:1}
+  .vs-calls li{display:grid;grid-template-columns:22px 1fr;gap:9px;align-items:start;font-size:13.5px;line-height:1.35}
+  .vs-num{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;border:2px solid #fff}
+  .vs-num.good{background:#4ac38b}
+  .vs-num.bad{background:#e53935}
+  .vs-calls b{display:block;font-weight:700;color:#fff}
+  .vs-calls span{color:rgba(255,255,255,.7);font-size:12.5px}
+  .vs-result{margin:12px;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.4;font-weight:600;border:1.5px solid}
+  .vs-result.good{border-color:#7ed957;color:#c9f5ad;background:rgba(126,217,87,.1)}
+  .vs-result.bad{border-color:#ff6b5b;color:#ffc2ba;background:rgba(255,107,91,.1)}
+  .vs-result b{font-weight:900;letter-spacing:.04em}
+  .vs-credit{font-size:12px;color:var(--muted-3);line-height:1.5;margin:10px 0 0}
+  .vs-credit a{color:inherit}
+  .vs-lock{display:grid;grid-template-columns:1fr 1fr;gap:12px;position:relative}
+  .vs-lock .blur{filter:blur(10px) saturate(.6);opacity:.7;background:#111;border-radius:18px;min-height:260px}
+  .vs-lock-card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;gap:12px}
+  .vs-lock-card p{margin:0;max-width:420px;color:var(--ink);font-weight:600;font-size:15px;line-height:1.5;background:rgba(255,255,255,.92);border-radius:14px;padding:12px 16px}
+  .vs-lock-card a{font-weight:700;color:#fff;background:var(--accent);border-radius:999px;padding:11px 20px;text-decoration:none}
+</style>
+<section class="vs-section">
+  <div class="wrap">
+    <h2 class="vs-title">You vs <em>{{ pro.pro_name }}</em></h2>
+    {% if vs.you %}
+    <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your contact from this video next to {{ pro.pro_name }} at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
+    <div class="vs-grid">
+      {% for side in ({'name': 'You', 'image': vs.you.image, 'callouts': vs.you.callouts, 'good': vs.you.result_good, 'result': vs.you.result},
+                      {'name': pro.pro_name, 'image': url_for('pro_photo_image', photo_id=pro.id), 'callouts': pro.callouts, 'good': pro.result_good, 'result': pro.result}) %}
+      <article class="vs-panel">
+        <div class="vs-head {{ 'good' if side.good else 'bad' }}"><span class="mark" aria-hidden="true">{{ '✓' if side.good else '✕' }}</span>{{ side.name }}</div>
+        <img class="vs-img" src="{{ side.image }}" alt="{{ side.name }} at contact, with numbered markers">
+        <ol class="vs-calls">
+          {% for c in side.callouts %}
+          <li><span class="vs-num {{ 'good' if c.good else 'bad' }}" aria-label="{{ 'Good' if c.good else 'Needs work' }}">{{ c.n }}</span>
+              <div><b>{{ c.title }}</b><span>{{ c.detail }}</span></div></li>
+          {% endfor %}
+        </ol>
+        <p class="vs-result {{ 'good' if side.good else 'bad' }}"><b>RESULT:</b> {{ side.result }}</p>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="vs-lock">
+      <div class="blur" aria-hidden="true"></div>
+      <div class="blur" aria-hidden="true" style="background:center/cover url('{{ url_for('pro_photo_image', photo_id=pro.id) }}')"></div>
+      <div class="vs-lock-card">
+        <p>See your contact side by side with {{ pro.pro_name }}, marked and measured the same way.</p>
+        <a href="{{ url_for('pricing') }}">See Ace</a>
+      </div>
+    </div>
+    {% endif %}
+    <p class="vs-credit">{{ pro.pro_name }} photo: {{ pro.photographer }}, {{ pro.tournament }}, {{ pro.event_date }} · {% if pro.license == 'Written permission' %}Used with permission{% else %}{{ pro.license }}{% endif %} · <a href="{{ pro.source_url }}" target="_blank" rel="noopener nofollow">Source</a>{% if pro.license.startswith('CC') %} · Markers added by TennisAC{% endif %}</p>
+  </div>
+</section>
+{% endif %}

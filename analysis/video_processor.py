@@ -305,10 +305,18 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
                    for i in frames_between(t[c], t[c] + 0.6) if _visible(poses[i], hit, L_SHOULDER, R_SHOULDER)]
             if len(fin) >= 2:
                 m['finish_height'] = max(fin)
+        m['frame'] = c
         per_swing.append(m)
 
     def all_of(key):
         return [s[key] for s in per_swing if s.get(key) is not None]
+
+    # The swing shown in "You vs the pros": the one with the middle contact
+    # height, so the picture is the player's typical swing, not their best
+    # or worst.
+    with_height = sorted((s for s in per_swing if s.get('contact_height') is not None), key=lambda s: s['contact_height'])
+    key = with_height[len(with_height) // 2] if with_height else per_swing[0]
+    key_frame = key['frame']
 
     toss_xs = all_of('toss_x')
     toss_std = round(float(np.std(toss_xs)), 3) if len(toss_xs) >= 2 else None
@@ -322,6 +330,11 @@ def process_video(video_path, shot_type='serve', dominant_hand=None):
         "contact_times":        [round(t[c], 2) for c in contacts],
         "pose_coverage":        round(coverage, 2),
         "hitting_hand":         'Right' if side == 'R' else 'Left',
+        # The contact moment drawn next to a pro: frame number, and the
+        # tracked body there (pixels, and 3D when available).
+        "key_frame":            key_frame,
+        "key_pose":             poses[key_frame].tolist(),
+        "key_world":            worlds[key_frame].tolist() if worlds[key_frame] is not None else None,
         # Share of the frame's height the player fills, and whether that's
         # too small to trust the measurements (see SMALL_PLAYER).
         "player_size":          round(player_size, 2) if player_size is not None else None,

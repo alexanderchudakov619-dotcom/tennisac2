@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TennisAC — Pro photos</title>
+  {% include '_icons.html' %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,300;0,400;0,700;0,800;0,900;1,800;1,900&family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <style>
+    .wrap{max-width:900px;margin:0 auto;padding:0 clamp(16px,5vw,48px)}
+    .results-hero{text-align:center;padding:56px 0 26px}
+    .results-hero .eyebrow{justify-content:center}
+    .results-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(40px,7.5vw,76px);letter-spacing:-.02em;line-height:.92;margin:0 0 12px}
+    .hero-desc{color:var(--muted);font-size:15.5px;max-width:600px;margin:0 auto;line-height:1.6}
+    .msg{border-radius:12px;padding:12px 14px;font-size:14px;margin:0 0 18px;background:var(--good-bg);color:var(--good)}
+    .err{background:var(--bad-bg);color:var(--bad)}
+    .card{background:#fff;border:1px solid var(--border-soft);border-radius:18px;padding:22px clamp(16px,4vw,26px);box-shadow:0 16px 36px -24px rgba(120,50,0,.3);margin-bottom:16px}
+    .card h2{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:22px;margin:0 0 4px}
+    .sub{color:var(--muted);font-size:13.5px;line-height:1.6;margin:0 0 14px}
+    .sub a{color:var(--accent-deep)}
+    .field{margin-bottom:14px}
+    .field label{display:block;font-weight:600;font-size:14px;color:var(--ink);margin-bottom:6px}
+    .field label span{font-weight:400;color:var(--muted-3)}
+    .field input,.field select{font:inherit;font-size:14.5px;width:100%;box-sizing:border-box;border:1.5px solid var(--border);border-radius:12px;padding:10px 12px;background:#fff;color:var(--ink)}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+    @media(max-width:640px){.grid2,.grid3{grid-template-columns:1fr}}
+    button.primary{font:inherit;font-weight:700;font-size:15px;color:#fff;background:var(--accent);border:0;border-radius:999px;padding:11px 22px;cursor:pointer}
+    .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+    .ph{border:1px solid var(--border-soft);border-radius:14px;overflow:hidden;background:#fff}
+    .ph.off{opacity:.5}
+    .ph img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;background:#222}
+    .ph-body{padding:10px 12px;font-size:12.5px;color:var(--muted);line-height:1.5}
+    .ph-body b{color:var(--ink);font-size:14px}
+    .ph-body ol{margin:6px 0;padding-left:18px;color:var(--ink)}
+    .ph-body .bad{color:var(--bad)}
+    .ph-actions{display:flex;gap:6px;padding:0 12px 12px}
+    .ph-actions form{margin:0}
+    .ph-actions button{font:inherit;font-size:12.5px;font-weight:600;border-radius:999px;padding:5px 12px;cursor:pointer;border:1px solid var(--border);background:#fff;color:var(--ink)}
+    .empty{color:var(--muted-3);font-size:14px}
+    .bottom{margin-bottom:70px}
+  </style>
+</head>
+<body>
+
+<nav class="site-nav">
+    <div>
+        <a href="/" class="nav-logo">Tennis<span>AC</span></a>
+        <div class="nav-sub">Admin</div>
+    </div>
+    <div class="nav-right">
+        <a class="nav-link" href="{{ url_for('index') }}">Dashboard</a>
+    </div>
+</nav>
+
+<section class="results-hero">
+    <div class="wrap">
+        <p class="eyebrow">Admin Only</p>
+        <h1 class="results-title">Pro photos</h1>
+        <p class="hero-desc">Photos of pros at contact for "You vs the pros". TennisAC measures each photo the same way as a player's video and credits it under the comparison.</p>
+        {% include '_admin_tabs.html' %}
+    </div>
+</section>
+
+<main class="wrap">
+    {% for m in get_flashed_messages() %}<p class="msg">{{ m }}</p>{% endfor %}
+    {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+
+    <form method="POST" enctype="multipart/form-data" class="card">
+        <h2>Add a photo</h2>
+        <p class="sub">Best: a side-on photo of the whole body right at contact. Only use photos whose license allows this with credit. On <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>, check the license box on the photo's page says CC BY, CC BY-SA or public domain (not "NC" or "ND"), or get written permission from the photographer.</p>
+        <div class="field"><label for="photo">Photo <span>(JPEG or PNG, up to 15 MB)</span></label>
+            <input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required></div>
+        <div class="grid3">
+            <div class="field"><label for="pro_name">Pro</label>
+                <input id="pro_name" name="pro_name" maxlength="120" required placeholder="e.g. Carlos Alcaraz" value="{{ form.pro_name or '' }}"></div>
+            <div class="field"><label for="hand">Hits with</label>
+                <select id="hand" name="hand"><option{% if form.hand == 'Right' %} selected{% endif %}>Right</option><option{% if form.hand == 'Left' %} selected{% endif %}>Left</option></select></div>
+            <div class="field"><label for="shot_type">Shot</label>
+                <select id="shot_type" name="shot_type">{% for s in shots %}<option value="{{ s }}"{% if form.shot_type == s %} selected{% endif %}>{{ s | title }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="grid2">
+            <div class="field"><label for="tournament">Tournament</label>
+                <input id="tournament" name="tournament" maxlength="160" required placeholder="e.g. Indian Wells" value="{{ form.tournament or '' }}"></div>
+            <div class="field"><label for="event_date">Date</label>
+                <input id="event_date" name="event_date" maxlength="60" required placeholder="e.g. March 2023" value="{{ form.event_date or '' }}"></div>
+        </div>
+        <div class="grid2">
+            <div class="field"><label for="photographer">Photographer</label>
+                <input id="photographer" name="photographer" maxlength="160" required placeholder="As credited on the source page" value="{{ form.photographer or '' }}"></div>
+            <div class="field"><label for="license">License</label>
+                <select id="license" name="license">{% for l in licenses %}<option{% if form.license == l %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="field"><label for="source_url">Source link</label>
+            <input id="source_url" name="source_url" type="url" maxlength="500" required placeholder="https://commons.wikimedia.org/wiki/File:…" value="{{ form.source_url or '' }}"></div>
+        <div class="field"><label for="permission_note">How you got permission <span>(only for "Written permission")</span></label>
+            <input id="permission_note" name="permission_note" maxlength="300" placeholder='e.g. "Email from the photographer, Dec 2026"' value="{{ form.permission_note or '' }}"></div>
+        <button class="primary" type="submit">Upload and measure</button>
+    </form>
+
+    <section class="card bottom">
+        <h2>Library ({{ photos | length }})</h2>
+        <p class="sub">Check the numbered markers sit on the right joints. If they don't, delete the photo and try a clearer one.</p>
+        {% if photos %}
+        <div class="photos">
+            {% for p in photos %}
+            <div class="ph{{ '' if p.active else ' off' }}">
+                <img src="{{ url_for('pro_photo_image', photo_id=p.id) }}" alt="{{ p.pro_name }}">
+                <div class="ph-body">
+                    <b>{{ p.pro_name }}</b> · {{ p.shot_type }} · {{ p.hand }}-handed<br>
+                    {{ p.tournament }}, {{ p.event_date }}<br>
+                    {{ p.photographer }} · {{ p.license }} · <a href="{{ p.source_url }}" target="_blank" rel="noopener">source</a>
+                    <ol>{% for c in p.callouts %}<li class="{{ '' if c.good else 'bad' }}">{{ c.title }} ({{ c.detail }})</li>{% endfor %}</ol>
+                    {% if not p.active %}Paused{% endif %}
+                </div>
+                <div class="ph-actions">
+                    <form method="POST" action="{{ url_for('admin_pro_photo_action', photo_id=p.id, action='resume' if not p.active else 'pause') }}"><button>{{ 'Resume' if not p.active else 'Pause' }}</button></form>
+                    <form method="POST" action="{{ url_for('admin_pro_photo_action', photo_id=p.id, action='delete') }}"><button>Delete</button></form>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty">No photos yet. Players won't see "You vs the pros" until there's a photo for their shot.</p>
+        {% endif %}
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="foot-logo">Tennis<span>AC</span></div>
+    <p>© 2026 TennisAC — Built for players who want to get better.</p>
+</footer>
+<script src="{{ url_for('static', filename='js/site.js') }}"></script>
+</body>
+</html>
