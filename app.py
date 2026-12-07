@@ -1815,6 +1815,20 @@ def coach_apply():
         return redirect(url_for('account_plan'))
     return render_template('coach_apply.html', user=user, form={}, note='')
 
+def email_coach_decision(coach, verified):
+    """Tells a coach whether they were verified, as the coach page promises."""
+    if verified:
+        subject = "You're a verified coach on TennisAC"
+        link, button = SITE_URL + (url_for('pricing') if PAYWALL else url_for('teams')), \
+            ('See the coach plan' if PAYWALL else 'Create your team')
+    else:
+        subject = 'About your TennisAC coach application'
+        link, button = SITE_URL + url_for('coach_apply'), 'Update your application'
+    first = (coach['name'] or '').split()[0] if coach['name'] else 'there'
+    args = dict(name=first, verified=verified, subject=subject, link=link, button=button)
+    return send_email(coach['email'], subject, render_template('email_coach.html', **args),
+                      render_template('email_coach.txt', **args))
+
 @app.route('/admin/approvals', methods=['GET', 'POST'])
 def admin_approvals():
     """Verify coaches, and give plans for free (e.g. NOVA during the pilot)."""
@@ -1836,7 +1850,9 @@ def admin_approvals():
             db.execute('UPDATE users SET coach_status = %s WHERE id = %s', (status, target['id']))
             db.execute('''UPDATE coach_applications SET status = %s, reviewed_at = CURRENT_TIMESTAMP
                           WHERE user_id = %s AND status = 'pending' ''', (status, target['id']))
-            flash(f"{target['name']} is {'now a verified coach' if status == 'verified' else 'not verified'}.")
+            emailed = email_coach_decision(target, status == 'verified')
+            flash(f"{target['name']} is {'now a verified coach' if status == 'verified' else 'not verified'}."
+                  + (" We emailed them." if emailed else " (The email didn't send; check RESEND_API_KEY.)"))
         elif action == 'gift':
             plan = request.form.get('plan')
             if plan == 'free':

@@ -1,0 +1,8 @@
+Hi {{ name }},
+
+{% if verified %}Thanks for applying. You're now a verified coach on TennisAC.
+{% if PAYWALL %}You get 30 free analyses a month, and with the TennisAC Coach plan you can create teams. Your players join for free.{% else %}You can create a team right away and give your players its code. They join for free and you can follow every analysis they upload.{% endif %}{% else %}Thanks for applying to be a verified coach on TennisAC. We couldn't confirm you coach from the details you sent. If you add a link that shows where you coach (an academy staff page, a club site or your coaching social media), we'll take another look.{% endif %}
+
+{{ button }}: {{ link }}
+
+TennisAC
