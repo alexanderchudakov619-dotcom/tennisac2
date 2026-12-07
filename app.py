@@ -7,6 +7,7 @@ import hmac
 import base64
 import json
 import traceback
+import unicodedata
 import threading
 import fcntl
 import tempfile
@@ -2377,9 +2378,9 @@ def moment_picture(filepath, metrics, shot_type, moment):
 def find_pro_photo(db, shot_type, play_like, facings=None):
     """The pro photo to show next to the player's video. facings maps each
     moment the video has to the player's camera angle there (None for the
-    teaser, which can use any photo). Prefers, in order: a photo filmed
-    from about the same angle (mirrored if that's closer), the pro the
-    player wants to play like, contact photos."""
+    teaser, which can use any photo). Prefers, in order: the pro the
+    player wants to play like, a photo filmed from about the same angle
+    (mirrored if that's closer), contact photos."""
     rows = db.execute('SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, '
                       'license, callouts_json, facing, moment_ok FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
                       (shot_type,)).fetchall()
@@ -2389,16 +2390,19 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
     rows = [r for r in rows if r['moment_ok'] is not False]
     if not rows:
         return None
-    goal = (play_like or '').strip().lower()
+    def plain(text):
+        # Accents off, so "Swiatek" finds Świątek.
+        return ''.join(c for c in unicodedata.normalize('NFKD', text.lower()) if not unicodedata.combining(c)).replace('ł', 'l')
+    goal = plain((play_like or '').strip())
 
     def is_goal(r):
-        return bool(goal) and (goal in r['pro_name'].lower()
-                               or any(part in goal for part in r['pro_name'].lower().split() if len(part) > 3))
+        name = plain(r['pro_name'])
+        return bool(goal) and (goal in name or any(part in goal for part in name.split() if len(part) > 3))
     for r in rows:
         player = (facings or {}).get(r['moment'])
         r['angle_gap'], r['mirror'] = angle_gap(player, r['facing']) if player is not None and r['facing'] is not None else (None, False)
     close = lambda r: r['angle_gap'] is not None and r['angle_gap'] <= SAME_ANGLE
-    photo = min(rows, key=lambda r: (not close(r), not is_goal(r), r['moment'] != 'contact',
+    photo = min(rows, key=lambda r: (not is_goal(r), not close(r), r['moment'] != 'contact',
                                      r['angle_gap'] if r['angle_gap'] is not None else 999))
     photo['callouts'] = json.loads(photo['callouts_json'])
     photo['result_good'], photo['result'] = result_line(photo['callouts'], shot_type, photo['moment'])
@@ -2425,7 +2429,9 @@ def backfill_facing(db, rows):
             image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
         pose, world = detect_pose_image(image)
         r['facing'] = facing_angle(world)
-        r['moment_ok'] = moment_ok(pose, r['hand'], r['shot_type'], r['moment'])
+        # Starter photos checked by eye are right; the pose check on a
+        # still photo can misread a tucked or hidden arm.
+        r['moment_ok'] = bool(starters[r['source_url']].get('verified')) or moment_ok(pose, r['hand'], r['shot_type'], r['moment'])
         db.execute('UPDATE pro_photos SET facing = %s, moment_ok = %s WHERE id = %s', (r['facing'], r['moment_ok'], r['id']))
         db.commit()
 
@@ -2454,7 +2460,9 @@ def pro_photo_image(photo_id):
 
 def add_pro_photo(db, data, form):
     """Checks one pro photo and its details, measures the body in it and
-    saves it. Returns an error message, or None when it was added."""
+    saves it. Returns an error message, or None when it was added. A
+    starter photo marked "verified" was checked by eye to show its moment,
+    so it skips the pose check for that."""
     if not all(form.get(k) for k in ('pro_name', 'tournament', 'event_date', 'photographer', 'source_url')) or not data:
         return 'Add the photo, the pro, the tournament, the date, the photographer and the source link.'
     if form['hand'] not in ('Right', 'Left') or form['shot_type'] not in VS_SHOTS or form['license'] not in PHOTO_LICENSES:
@@ -2478,7 +2486,7 @@ def add_pro_photo(db, data, form):
     jpg = draw_contact(image, pose, callouts, form['shot_type'], moment=form['moment']) if callouts else None
     if not jpg:
         return "TennisAC couldn't read the player's body clearly in this photo. Use a clear, side-on photo with the whole body in view."
-    if not moment_ok(pose, form['hand'], form['shot_type'], form['moment']):
+    if not form.get('verified') and not moment_ok(pose, form['hand'], form['shot_type'], form['moment']):
         return {'contact': "This photo doesn't look like contact. For a serve, the racquet hand should be reaching up and the toss arm down.",
                 'trophy': "This photo doesn't look like the trophy position: the racquet hand should be up by the shoulders or head while the toss arm is up.",
                 'finish': "TennisAC couldn't find the hitting hand in this photo."}[form['moment']]
@@ -2538,16 +2546,16 @@ def load_starter_photos():
 
 @app.route('/admin/pro-photos/starters', methods=['POST'])
 def admin_pro_photo_starters():
-    """Adds the starter pro photos that aren't in the library yet."""
+    """Adds the starter pro photos that aren't in the library yet, up to
+    STARTERS_PER_CLICK at a time so the request finishes well inside the
+    server's 120 s timeout (each photo is measured, about a second)."""
     user = get_current_user()
     if not user or user['email'] != ADMIN_EMAIL:
         return redirect(url_for('index'))
     db = get_db()
     have = {r['source_url'] for r in db.execute('SELECT source_url FROM pro_photos').fetchall()}
     added, failed = 0, []
-    for p in load_starter_photos():
-        if p['source_url'] in have:
-            continue
+    for p in [p for p in load_starter_photos() if p['source_url'] not in have][:STARTERS_PER_CLICK]:
         with open(os.path.join(STARTER_DIR, p['file']), 'rb') as f:
             error = add_pro_photo(db, f.read(), p)
         if error:
@@ -2556,8 +2564,11 @@ def admin_pro_photo_starters():
             db.commit()
             added += 1
     db.close()
-    flash(f"Added {added} starter photo{'' if added == 1 else 's'}." + (" Couldn't add: " + '; '.join(failed) if failed else ''))
+    flash(f"Added {added} starter photo{'' if added == 1 else 's'}." + (" Couldn't add: " + '; '.join(failed) if failed else '')
+          + (" Click again to add the rest." if added == STARTERS_PER_CLICK else ''))
     return redirect(url_for('admin_pro_photos'))
+
+STARTERS_PER_CLICK = 20
 
 @app.route('/admin/pro-photos/<int:photo_id>/<action>', methods=['POST'])
 def admin_pro_photo_action(photo_id, action):

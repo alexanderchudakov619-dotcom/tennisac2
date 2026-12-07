@@ -21,9 +21,10 @@ from analysis.swing_analysis import (_torso_len, NOSE, L_SHOULDER, R_SHOULDER, L
 
 L_KNEE, R_KNEE = 25, 26
 VS_SHOTS = ('serve', 'forehand', 'backhand')
-# Elbow angle that counts as extended at contact, per groundstroke (the
-# middle of the ranges pose_analysis scores against).
-EXTENDED = {'forehand': 120, 'backhand': 110}
+# Elbow angle that counts as extended at contact, per groundstroke.
+# Calibrated, like the cutoffs below, on the 72 starter tour photos
+# (seed/pro_photos): about 9 in 10 tour players come out green.
+EXTENDED = {'forehand': 110, 'backhand': 100}
 # Serve: full reach puts the hand ~2.1 torso lengths above the hips.
 FULL_REACH = 2.1
 
@@ -78,11 +79,17 @@ MOMENTS = {'serve': ('contact', 'trophy'), 'forehand': ('contact', 'finish'), 'b
 MOMENT_NAMES = {'contact': 'contact', 'trophy': 'trophy position', 'finish': 'finish'}
 
 # Serve-contact cutoffs, calibrated so tour players photographed at
-# contact come out green: the elbow is slightly bent at impact, and the
-# body leans into the court.
+# contact come out green: the elbow is slightly bent at impact, the body
+# leans well into the court (35-50° in tour photos), and the knees are
+# still extending (140-155°).
 SERVE_REACH_PCT = 80
-SERVE_ELBOW = 145
-SERVE_LEAN = 30
+SERVE_ELBOW = 135
+SERVE_LEAN = 50
+SERVE_KNEE = 140
+# Groundstrokes: tour players lean up to ~35° at contact, and take the
+# ball anywhere from just below the hips (low balls) to the shoulders.
+GROUND_LEAN = 35
+LOW_CONTACT = -0.1
 
 
 def measure(pose, world, hand, shot_type, moment='contact'):
@@ -129,11 +136,11 @@ def measure(pose, world, hand, shot_type, moment='contact'):
         if arm_ok(tsh, tel, twr):
             straight = _angle(pts[tsh], pts[tel], pts[twr]) or 0
             high = pose[twr][1] < pose[tsh][1] - .5 * torso
-            good = straight >= 150 and high
+            good = straight >= 140 and high
             add('toss', twr, good, 'Toss arm up and straight' if good else 'Toss arm low or bent', _about(straight) + ' at the elbow')
         if knees:
             knee, joint = min(knees)
-            good = knee <= 155
+            good = knee <= 160
             add('legs', joint, good, 'Knees bent, legs loaded' if good else 'Legs straight, not loaded', _about(knee) + ' at the knee')
         if _vis(pose, L_SHOULDER, R_SHOULDER):
             dx, dy = pose[sh][0] - pose[tsh][0], pose[sh][1] - pose[tsh][1]
@@ -161,12 +168,12 @@ def measure(pose, world, hand, shot_type, moment='contact'):
                 pct = max(0, min(100, round(reach / FULL_REACH * 100)))
                 good = pct >= SERVE_REACH_PCT
                 add('height', wr, good, 'Contact at full reach' if good else 'Contact below full reach', f'about {pct}% of full reach')
-            elif reach < 0.15:
+            elif reach < LOW_CONTACT:
                 add('height', wr, False, 'Contact below the waist', 'taken low on the body')
             elif reach > 1.05:
                 add('height', wr, False, 'Contact above the shoulder', 'taken high on the body')
             else:
-                add('height', wr, True, 'Contact between waist and chest', 'the strike zone')
+                add('height', wr, True, 'Contact in the strike zone', 'between the hips and shoulders')
         if arm_ok(sh, el, wr):
             elbow = _angle(pts[sh], pts[el], pts[wr])
             if elbow is not None:
@@ -181,12 +188,12 @@ def measure(pose, world, hand, shot_type, moment='contact'):
             good = lean <= SERVE_LEAN
             add('body', joint, good, 'Tall and stretched up' if good else 'Bent over at contact', _about(lean) + ' of lean')
         else:
-            good = lean <= 20
+            good = lean <= GROUND_LEAN
             add('body', joint, good, 'Balanced and upright' if good else 'Leaning off the shot', _about(lean) + ' of lean')
         if knees:
             if shot_type == 'serve':
                 knee, joint = max(knees)
-                good = knee >= 155
+                good = knee >= SERVE_KNEE
                 add('legs', joint, good, 'Legs driven up (leg drive)' if good else 'Knees still bent at contact', _about(knee) + ' at the knee')
             else:
                 knee, joint = min(knees)
@@ -218,8 +225,8 @@ def moment_ok(pose, hand, shot_type, moment):
     behind, the tracker can swap them):
       contact: one hand reaching up, the other down at or below the
                shoulders (the toss arm has come down);
-      trophy:  one hand up (the toss), the racquet hand up around the
-               shoulders or higher, not still down by the hip.
+      trophy:  one hand up (the toss), the racquet hand up around the chest
+               or higher, not still down by the hip.
     Groundstroke contact: the hitting hand below the head. Finish: the
     hitting hand is tracked."""
     if pose is None:
@@ -249,7 +256,7 @@ def moment_ok(pose, hand, shot_type, moment):
             return False
         top, other = max(hs), min(hs)
         if moment == 'trophy':
-            return top >= 0.3 and other > -0.3
+            return top >= 0.3 and other > -0.7
         return False
     if moment == 'contact':
         h = height(hit)
