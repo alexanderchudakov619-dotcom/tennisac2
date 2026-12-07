@@ -107,7 +107,9 @@ def measure(pose, world, hand, shot_type, moment='contact'):
     out = []
 
     def add(key, joint, good, title, detail):
-        out.append({'n': len(out) + 1, 'key': key, 'joint': joint, 'good': good, 'title': title, 'detail': detail})
+        # bool(): comparisons on numpy values give numpy booleans, which
+        # can't be saved as JSON.
+        out.append({'n': len(out) + 1, 'key': key, 'joint': int(joint), 'good': bool(good), 'title': title, 'detail': detail})
 
     def arm_ok(s, e, w):
         return _vis(pose, s, e, w) and _limb_ok(pose, s, e, 'upper_arm', torso) and _limb_ok(pose, e, w, 'forearm', torso)

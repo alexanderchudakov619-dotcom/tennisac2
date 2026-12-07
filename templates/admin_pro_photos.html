@@ -42,6 +42,7 @@
     .ph-actions button{font:inherit;font-size:12.5px;font-weight:600;border-radius:999px;padding:5px 12px;cursor:pointer;border:1px solid var(--border);background:#fff;color:var(--ink)}
     .empty{color:var(--muted-3);font-size:14px}
     .bottom{margin-bottom:70px}
+    .starters{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border:2px solid var(--accent)}
   </style>
 </head>
 <body>
@@ -68,6 +69,16 @@
 <main class="wrap">
     {% for m in get_flashed_messages() %}<p class="msg">{{ m }}</p>{% endfor %}
     {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+
+    {% if starters_left %}
+    <form method="POST" action="{{ url_for('admin_pro_photo_starters') }}" class="card starters" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Adding… (about a minute)'">
+        <div>
+            <h2>Starter photos ({{ starters_left }})</h2>
+            <p class="sub" style="margin:0">Real tournament photos from Wikimedia Commons (Serena, Federer, Nadal, Sinner), with their credits filled in. One click measures and adds them.</p>
+        </div>
+        <button class="primary" type="submit">Add starter photos</button>
+    </form>
+    {% endif %}
 
     <form method="POST" enctype="multipart/form-data" class="card">
         <h2>Add a photo</h2>

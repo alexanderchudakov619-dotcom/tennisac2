@@ -2399,11 +2399,47 @@ def pro_photo_image(photo_id):
     resp.headers['Cache-Control'] = 'public, max-age=86400'
     return resp
 
+def add_pro_photo(db, data, form):
+    """Checks one pro photo and its details, measures the body in it and
+    saves it. Returns an error message, or None when it was added."""
+    if not all(form.get(k) for k in ('pro_name', 'tournament', 'event_date', 'photographer', 'source_url')) or not data:
+        return 'Add the photo, the pro, the tournament, the date, the photographer and the source link.'
+    if form['hand'] not in ('Right', 'Left') or form['shot_type'] not in VS_SHOTS or form['license'] not in PHOTO_LICENSES:
+        return 'Pick the hand, shot and license from the lists.'
+    if form['moment'] not in MOMENTS[form['shot_type']]:
+        return f"A {form['shot_type']} photo can be at: " + ' or '.join(MOMENT_NAMES[m] for m in MOMENTS[form['shot_type']]) + '.'
+    if form['license'] == 'Written permission' and not form.get('permission_note'):
+        return 'Note how you got permission (e.g. "Email from the photographer, Dec 2026").'
+    if not safe_url(form['source_url']):
+        return 'The source link must be a full web address starting with https://'
+    if len(data) > PHOTO_MAX_BYTES:
+        return 'That photo is over 15 MB.'
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return "That file isn't a photo TennisAC can read. Use a JPEG or PNG."
+    scale = min(1.0, 1600 / max(image.shape[:2]))
+    if scale < 1:
+        image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
+    pose, world = detect_pose_image(image)
+    callouts = measure_contact(pose, world, form['hand'], form['shot_type'], form['moment']) if pose is not None else []
+    jpg = draw_contact(image, pose, callouts, form['shot_type'], moment=form['moment']) if callouts else None
+    if not jpg:
+        return "TennisAC couldn't read the player's body clearly in this photo. Use a clear, side-on photo with the whole body in view."
+    db.execute(
+        '''INSERT INTO pro_photos (pro_name, hand, shot_type, moment, tournament, event_date, photographer,
+                                  source_url, license, permission_note, image, callouts_json)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+        (form['pro_name'][:120], form['hand'], form['shot_type'], form['moment'], form['tournament'][:160],
+         form['event_date'][:60], form['photographer'][:160], safe_url(form['source_url']),
+         form['license'], (form.get('permission_note') or '')[:300] or None, psycopg2.Binary(jpg), json.dumps(callouts)))
+    return None
+
 @app.route('/admin/pro-photos', methods=['GET', 'POST'])
 def admin_pro_photos():
     """Pro photo library for "You vs the pros": upload a photo of a pro at
-    contact with its tournament, date, photographer, source and license.
-    TennisAC measures the body in it the same way as a player's video."""
+    contact, the trophy or the finish with its tournament, date,
+    photographer, source and license. TennisAC measures the body in it the
+    same way as a player's video."""
     user = get_current_user()
     if not user or user['email'] != ADMIN_EMAIL:
         return redirect(url_for('index'))
@@ -2414,51 +2450,56 @@ def admin_pro_photos():
     db = get_db()
     if request.method == 'POST':
         file = request.files.get('photo')
-        data = file.read(PHOTO_MAX_BYTES + 1) if file else b''
-        if not all(form[k] for k in ('pro_name', 'tournament', 'event_date', 'photographer', 'source_url')) or not data:
-            error = 'Add the photo, the pro, the tournament, the date, the photographer and the source link.'
-        elif form['hand'] not in ('Right', 'Left') or form['shot_type'] not in VS_SHOTS or form['license'] not in PHOTO_LICENSES:
-            error = 'Pick the hand, shot and license from the lists.'
-        elif form['moment'] not in MOMENTS[form['shot_type']]:
-            error = f"A {form['shot_type']} photo can be at: " + ' or '.join(MOMENT_NAMES[m] for m in MOMENTS[form['shot_type']]) + '.'
-        elif form['license'] == 'Written permission' and not form['permission_note']:
-            error = 'Note how you got permission (e.g. "Email from the photographer, Dec 2026").'
-        elif not safe_url(form['source_url']):
-            error = 'The source link must be a full web address starting with https://'
-        elif len(data) > PHOTO_MAX_BYTES:
-            error = 'That photo is over 15 MB.'
-        else:
-            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-            if image is None:
-                error = "That file isn't a photo TennisAC can read. Use a JPEG or PNG."
-            else:
-                scale = min(1.0, 1600 / max(image.shape[:2]))
-                if scale < 1:
-                    image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
-                pose, world = detect_pose_image(image)
-                callouts = measure_contact(pose, world, form['hand'], form['shot_type'], form['moment']) if pose is not None else []
-                jpg = draw_contact(image, pose, callouts, form['shot_type'], moment=form['moment']) if callouts else None
-                if not jpg:
-                    error = "TennisAC couldn't read the player's body clearly in this photo. Use a clear, side-on photo with the whole body in view."
-                else:
-                    db.execute(
-                        '''INSERT INTO pro_photos (pro_name, hand, shot_type, moment, tournament, event_date, photographer,
-                                                  source_url, license, permission_note, image, callouts_json)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
-                        (form['pro_name'][:120], form['hand'], form['shot_type'], form['moment'], form['tournament'][:160],
-                         form['event_date'][:60], form['photographer'][:160], safe_url(form['source_url']),
-                         form['license'], form['permission_note'][:300] or None, psycopg2.Binary(jpg),
-                         json.dumps(callouts)))
-                    db.commit()
-                    db.close()
-                    flash(f"Added {form['pro_name']}'s {form['shot_type']} photo ({MOMENT_NAMES[form['moment']]}). Check the markers below look right.")
-                    return redirect(url_for('admin_pro_photos'))
+        error = add_pro_photo(db, file.read(PHOTO_MAX_BYTES + 1) if file else b'', form)
+        if not error:
+            db.commit()
+            db.close()
+            flash(f"Added {form['pro_name']}'s {form['shot_type']} photo ({MOMENT_NAMES[form['moment']]}). Check the markers below look right.")
+            return redirect(url_for('admin_pro_photos'))
     photos = [dict(r, callouts=json.loads(r['callouts_json'])) for r in db.execute(
         'SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, license, '
         'permission_note, callouts_json, active FROM pro_photos ORDER BY active DESC, created_at DESC').fetchall()]
+    have = {p['source_url'] for p in photos}
+    starters_left = sum(1 for p in load_starter_photos() if p['source_url'] not in have)
     db.close()
     return render_template('admin_pro_photos.html', user=user, photos=photos, form=form, error=error,
-                           licenses=PHOTO_LICENSES, shots=VS_SHOTS, moments=MOMENTS, moment_names=MOMENT_NAMES)
+                           licenses=PHOTO_LICENSES, shots=VS_SHOTS, moments=MOMENTS, moment_names=MOMENT_NAMES,
+                           starters_left=starters_left)
+
+# Starter pro photos that ship with TennisAC (seed/pro_photos/): real
+# tournament photos from Wikimedia Commons with licenses that allow use
+# with credit. The admin adds them with one click.
+STARTER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'seed', 'pro_photos')
+
+def load_starter_photos():
+    try:
+        with open(os.path.join(STARTER_DIR, 'photos.json')) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+@app.route('/admin/pro-photos/starters', methods=['POST'])
+def admin_pro_photo_starters():
+    """Adds the starter pro photos that aren't in the library yet."""
+    user = get_current_user()
+    if not user or user['email'] != ADMIN_EMAIL:
+        return redirect(url_for('index'))
+    db = get_db()
+    have = {r['source_url'] for r in db.execute('SELECT source_url FROM pro_photos').fetchall()}
+    added, failed = 0, []
+    for p in load_starter_photos():
+        if p['source_url'] in have:
+            continue
+        with open(os.path.join(STARTER_DIR, p['file']), 'rb') as f:
+            error = add_pro_photo(db, f.read(), p)
+        if error:
+            failed.append(f"{p['pro_name']} ({p['file']}): {error}")
+        else:
+            db.commit()
+            added += 1
+    db.close()
+    flash(f"Added {added} starter photo{'' if added == 1 else 's'}." + (" Couldn't add: " + '; '.join(failed) if failed else ''))
+    return redirect(url_for('admin_pro_photos'))
 
 @app.route('/admin/pro-photos/<int:photo_id>/<action>', methods=['POST'])
 def admin_pro_photo_action(photo_id, action):
