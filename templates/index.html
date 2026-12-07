@@ -391,15 +391,52 @@
           </div>
           <input type="file" name="video" id="videoInput" accept=".mp4,.mov,.avi,.mkv" required />
         </div>
-        <details class="film-guide" open>
-          <summary>How to film for an accurate score</summary>
+        {% set film_tips = {
+          'serve': ('How to film your serve', [
+            ('From the side or behind the baseline.', 'Not from the front, and not from high up like a court camera.'),
+            ('Phone at about head height.', 'Lean it on the fence or your bag, 10–15 feet away.'),
+            ('Leave room above your head.', 'Your whole body, the toss and the racquet at contact all need to stay in the frame.'),
+            ('2–3 serves in a row.', 'TennisAC needs at least two to measure how consistent your toss is.'),
+          ]),
+          'forehand': ('How to film your forehand', [
+            ('From your forehand side or just behind you.', 'Not from the front, and not from high up like a court camera.'),
+            ('Phone at about head height.', 'Lean it on the fence or your bag, 10–15 feet away.'),
+            ('Room for the whole swing.', 'Backswing to the finish over your shoulder, feet included.'),
+            ('2–4 forehands in a row.', 'Fed balls or rally balls both work. Trim it to just the swings.'),
+          ]),
+          'backhand': ('How to film your backhand', [
+            ('From your backhand side or just behind you.', 'Not from the front, and not from high up like a court camera.'),
+            ('Phone at about head height.', 'Lean it on the fence or your bag, 10–15 feet away.'),
+            ('Room for the whole swing.', 'One- or two-handed, keep the backswing and full finish in the frame, feet included.'),
+            ('2–4 backhands in a row.', 'Fed balls or rally balls both work. Trim it to just the swings.'),
+          ]),
+          'rally': ('How to film a rally', [
+            ('Behind your baseline, on the fence.', 'Keep the phone still: lean it or clip it, don\'t hold it.'),
+            ('You should still look big.', 'Fill at least half the frame\'s height for an accurate technique score.'),
+            ('Want ball speed and spin?', 'Then show the whole court instead. You\'ll get ball numbers, but technique scores may read lower.'),
+            ('10–20 seconds of rallying.', 'Several shots in a row, no long breaks between them.'),
+          ]),
+        } %}
+        {% for shot, (title, tips) in film_tips.items() %}
+        <details class="film-guide" data-shot="{{ shot }}" open{% if not loop.first %} hidden{% endif %}>
+          <summary>{{ title }}</summary>
           <ul>
-            <li><b>Side or just behind you.</b> Not from the front, and not from high up (like a court camera).</li>
-            <li><b>Phone at about head height.</b> Lean it on the fence or your bag, 10–15 feet away.</li>
-            <li><b>Your whole body, big in the frame.</b> Feet to racquet, filling at least half the screen.</li>
-            <li><b>Just the stroke.</b> For serves, 2–3 in a row. 1080p is plenty and uploads faster.</li>
+            {% for head, text in tips %}<li><b>{{ head }}</b> {{ text }}</li>{% endfor %}
           </ul>
         </details>
+        {% endfor %}
+        <script>
+          // Show the filming tips for whichever shot is picked.
+          (() => {
+            const guides = [...document.querySelectorAll('.film-guide[data-shot]')];
+            const show = () => {
+              const picked = document.querySelector('input[name="shot_type"]:checked');
+              guides.forEach(g => { g.hidden = !picked || g.dataset.shot !== picked.value; });
+            };
+            document.querySelectorAll('input[name="shot_type"]').forEach(r => r.addEventListener('change', show));
+            show();
+          })();
+        </script>
 
         <button type="submit" class="btn-cta full" id="submitBtn" style="margin-top:22px">
           <span id="btnText">Analyse My Shot →</span>
