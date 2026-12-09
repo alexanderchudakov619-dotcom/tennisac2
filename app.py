@@ -1189,7 +1189,7 @@ def analyze():
                 ball_physics = None
             timing['ball'] = round(time.time() - started - timing['pose'], 1)
         you_vs = pro_photo = stages = None
-        if not metrics.get('error') and shot_type in VS_SHOTS and metrics.get('key_moments'):
+        if not metrics.get('error') and shot_type in VS_LIVE and metrics.get('key_moments'):
             # A pro photo of a moment this video has (any moment for the
             # teaser), then the player's own frame at that same moment.
             paid = can(user, 'vs_pro')
@@ -1288,7 +1288,7 @@ def analyze():
         vs=({'stages': stages, 'goal': user['play_like']} if stages
             else {'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro'))
             # No pro photo of the same moment: say so rather than show a mismatch.
-            else {'missing': True} if shot_type in VS_SHOTS and can(user, 'vs_pro') else None),
+            else {'missing': True} if shot_type in VS_LIVE and can(user, 'vs_pro') else None),
         analyses_left=None if quota['left'] is None else quota['left'] - 1,
         analyses_limit=quota['limit'],
     )
@@ -2483,6 +2483,11 @@ def redraw_starter(db, photo):
                (psycopg2.Binary(jpg), json.dumps(callouts), photo['id']))
     db.commit()
     return callouts
+
+# Shots "You vs the pros" is shown for. The serve is off while its stage
+# finder is reworked: it put frames under the wrong stages on real phone
+# videos, and a wrong frame marked green is worse than no comparison.
+VS_LIVE = ('forehand', 'backhand')
 
 # Camera angles this close count as "the same angle" for the side-by-side.
 SAME_ANGLE = 45
