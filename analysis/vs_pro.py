@@ -397,9 +397,15 @@ def moment_ok(pose, hand, shot_type, moment):
             if None in hs:
                 return False
             return max(hs) >= 0.3 and min(hs) > -0.7
-        # The far arm is often hidden side-on: go by the hands that show.
+        # A hidden wrist is placed by its elbow (the far arm is often
+        # hidden side-on). Stages with both hands down need both arms
+        # placed: an untracked toss arm held up must not pass for a
+        # landing.
+        for i, e in enumerate((R_ELBOW, L_ELBOW)):
+            if hs[i] is None:
+                hs[i] = height(e)
         seen = [x for x in hs if x is not None]
-        if not seen:
+        if not seen or (None in hs and moment in ('initial', 'transfer1', 'decel', 'recovery')):
             return False
         top = max(seen)
         # The other stages: before the toss and after landing both hands

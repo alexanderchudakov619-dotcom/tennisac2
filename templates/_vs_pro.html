@@ -54,7 +54,6 @@
   .vs-result.good{border-color:#7ed957;color:#c9f5ad;background:rgba(126,217,87,.1)}
   .vs-result.bad{border-color:#ff6b5b;color:#ffc2ba;background:rgba(255,107,91,.1)}
   .vs-result b{font-weight:900;letter-spacing:.04em}
-  .vs-angle{font-size:13.5px;line-height:1.5;color:var(--ok);background:var(--ok-bg);border-radius:12px;padding:9px 12px;margin:-8px 0 16px;max-width:640px}
   .vs-credit{font-size:12px;color:var(--muted-3);line-height:1.5;margin:10px 0 0}
   .vs-credit a{color:inherit}
   .vs-lock{display:grid;grid-template-columns:1fr 1fr;gap:12px;position:relative}
@@ -65,7 +64,6 @@
   .vs-stage{margin:30px 0 0}
   .vs-stage h3{display:flex;align-items:baseline;gap:10px;font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(21px,3.6vw,26px);margin:0 0 10px}
   .vs-stage h3 span{color:var(--accent)}
-  .vs-stage .vs-angle{margin:-2px 0 10px;font-size:12.5px}
   .vs-none{background:#111;border-radius:18px;color:rgba(255,255,255,.75);display:flex;align-items:center;justify-content:center;text-align:center;padding:22px;font-size:13.5px;line-height:1.5;min-height:180px}
 </style>
 <section class="vs-section">
@@ -77,14 +75,13 @@
     {% for st in vs.stages %}
     <div class="vs-stage">
       <h3><span>{{ loop.index }}</span>{{ st.title }}</h3>
-      {% if st.you and st.pro and st.pro.other_angle %}<p class="vs-angle">This photo was taken from a different angle than your video, so compare the measurements more than the picture.</p>{% endif %}
       <div class="vs-grid">
         {% if st.you %}
         {{ panel('You', st.you.image, 'You at the ' ~ st.title | lower ~ ', with numbered markers', st.you.callouts, st.you.result_good, st.you.result) }}
         {% else %}
         <div class="vs-none">TennisAC couldn't see this stage clearly in your video. Filming from the side or from behind, with your whole body in view, helps.</div>
         {% endif %}
-        {% if st.pro %}{{ pro_panel(st.pro) }}{% else %}<div class="vs-none">No pro photo of this stage yet.</div>{% endif %}
+        {% if st.pro %}{{ pro_panel(st.pro) }}{% else %}<div class="vs-none">No pro photo of this stage from your camera angle yet.</div>{% endif %}
       </div>
       {% if st.pro %}{{ credit(st.pro) }}{% endif %}
     </div>
@@ -94,7 +91,6 @@
     <h2 class="vs-title">You vs <em>{{ pro.pro_name }}</em></h2>
     {% if vs.you %}
     <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your {{ pro.moment_name }} from this video next to {{ pro.pro_name }}'s at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
-    {% if pro.other_angle %}<p class="vs-angle">This photo was taken from a different angle than your video, so compare the measurements more than the picture. Filming from the side or from behind gives the closest match.</p>{% endif %}
     <div class="vs-grid">
       {{ panel('You', vs.you.image, 'You at the ' ~ pro.moment_name ~ ', with numbered markers', vs.you.callouts, vs.you.result_good, vs.you.result) }}
       {{ pro_panel(pro) }}

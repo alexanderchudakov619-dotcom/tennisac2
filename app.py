@@ -2424,8 +2424,9 @@ def find_stage_photos(db, shot_type, play_like, facings):
 def ranked_pro_photos(db, shot_type, play_like, facings=None):
     """The active pro photos of this shot (of the moments in facings, when
     given), each with how well it matches: 'rank' sorts best first (the
-    player's own pro, then about the same camera angle, then the
-    smallest angle gap)."""
+    player's own pro, then the smallest angle gap). A photo taken from a
+    clearly different camera angle than the player's video is left out:
+    side by side, it would compare two different views of the body."""
     rows = db.execute('SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, '
                       'license, callouts_json, facing, moment_ok FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
                       (shot_type,)).fetchall()
@@ -2446,9 +2447,8 @@ def ranked_pro_photos(db, shot_type, play_like, facings=None):
         r['angle_gap'], r['mirror'] = angle_gap(player, r['facing']) if player is not None and r['facing'] is not None else (None, False)
         r['is_goal'] = is_goal(r)
         r['other_angle'] = r['angle_gap'] is not None and r['angle_gap'] > SAME_ANGLE
-        r['rank'] = (not r['is_goal'], r['other_angle'] or r['angle_gap'] is None,
-                     r['angle_gap'] if r['angle_gap'] is not None else 999)
-    return rows
+        r['rank'] = (not r['is_goal'], r['angle_gap'] is None, r['angle_gap'] if r['angle_gap'] is not None else 999)
+    return [r for r in rows if not r['other_angle']]
 
 def finish_pro_photo(db, photo, shot_type):
     """A chosen pro photo with its callouts and RESULT line ready to show."""
