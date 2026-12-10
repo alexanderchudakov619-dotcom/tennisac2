@@ -61,7 +61,7 @@
     <div class="wrap">
         <p class="eyebrow">Admin Only</p>
         <h1 class="results-title">Pro photos</h1>
-        <p class="hero-desc">Photos of pros at contact for "You vs the pros". TennisAC measures each photo the same way as a player's video and credits it under the comparison.</p>
+        <p class="hero-desc">Photos of pros at each stage of the serve and at contact or the finish of a groundstroke, for "You vs the pros". TennisAC measures each photo the same way as a player's video and credits it under the comparison.</p>
         {% include '_admin_tabs.html' %}
     </div>
 </section>
@@ -82,7 +82,7 @@
 
     <form method="POST" enctype="multipart/form-data" class="card">
         <h2>Add a photo</h2>
-        <p class="sub">Best: a side-on photo of the whole body at contact, at the trophy position (serve) or at the finish (forehand, backhand). Players see their own frame from the same moment. Only use photos whose license allows this with credit. On <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>, check the license box on the photo's page says CC BY, CC BY-SA or public domain (not "NC" or "ND"), or get written permission from the photographer.</p>
+        <p class="sub">Best: a side-on photo of the whole body at one stage of the serve, or at contact or the finish of a forehand or backhand. Players see their own frame from the same moment. Only use photos whose license allows this with credit. On <a href="https://commons.wikimedia.org" target="_blank" rel="noopener">Wikimedia Commons</a>, check the license box on the photo's page says CC BY, CC BY-SA or public domain (not "NC" or "ND"), or get written permission from the photographer.</p>
         <div class="field"><label for="photo">Photo <span>(JPEG or PNG, up to 15 MB)</span></label>
             <input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required></div>
         <div class="grid2">
@@ -94,9 +94,13 @@
                 <select id="shot_type" name="shot_type">{% for s in shots %}<option value="{{ s }}"{% if form.shot_type == s %} selected{% endif %}>{{ s | title }}</option>{% endfor %}</select></div>
             <div class="field"><label for="moment">Moment in the photo</label>
                 <select id="moment" name="moment">
-                    <option value="contact"{% if form.moment == 'contact' %} selected{% endif %}>Contact (any shot)</option>
-                    <option value="trophy"{% if form.moment == 'trophy' %} selected{% endif %}>Trophy position (serve)</option>
-                    <option value="finish"{% if form.moment == 'finish' %} selected{% endif %}>Finish / follow-through (forehand, backhand)</option>
+                    <optgroup label="Serve, stage by stage">
+                        {% for m in moments['serve'] %}<option value="{{ m }}"{% if form.moment == m %} selected{% endif %}>{{ loop.index }}. {{ stage_titles[m] }}</option>{% endfor %}
+                    </optgroup>
+                    <optgroup label="Forehand, backhand">
+                        <option value="contact"{% if form.moment == 'contact' %} selected{% endif %}>Contact</option>
+                        <option value="finish"{% if form.moment == 'finish' %} selected{% endif %}>Finish / follow-through</option>
+                    </optgroup>
                 </select></div>
         </div>
         <div class="grid2">

@@ -1,14 +1,35 @@
-{# "You vs the pros" (TennisAC Ace): the player's own frame at contact next
-   to a real, credited photo of a pro at the same moment, measured the same
-   way. The player's picture is only in this page, never saved. #}
+{# "You vs the pros" (TennisAC Ace): the player's own frame next to a real,
+   credited photo of a pro at the same moment, measured the same way. A
+   serve goes stage by stage. The player's pictures are only in this page,
+   never saved. #}
+{% macro panel(name, image, alt, callouts, good, result) %}
+<article class="vs-panel">
+  <div class="vs-head {{ 'good' if good else 'bad' }}"><span class="mark" aria-hidden="true">{{ '✓' if good else '✕' }}</span>{{ name }}</div>
+  <img class="vs-img" src="{{ image }}" alt="{{ alt }}">
+  <ol class="vs-calls">
+    {% for c in callouts %}
+    <li><span class="vs-num {{ 'good' if c.good else 'bad' }}" aria-label="{{ 'Good' if c.good else 'Needs work' }}">{{ c.n }}</span>
+        <div><b>{{ c.title }}</b><span>{{ c.detail }}</span></div></li>
+    {% endfor %}
+  </ol>
+  <p class="vs-result {{ 'good' if good else 'bad' }}"><b>RESULT:</b> {{ result }}</p>
+</article>
+{% endmacro %}
+{% macro pro_panel(pro) %}
+{{ panel(pro.pro_name, url_for('pro_photo_image', photo_id=pro.id, mirror=1 if pro.mirror else None),
+         pro.pro_name ~ ' at the ' ~ pro.moment_name ~ ', with numbered markers', pro.callouts, pro.result_good, pro.result) }}
+{% endmacro %}
+{% macro credit(pro) %}
+<p class="vs-credit">{{ pro.pro_name }} photo: {{ pro.photographer }}, {{ pro.tournament }}, {{ pro.event_date }} · {% if pro.license == 'Written permission' %}Used with permission{% else %}{{ pro.license }}{% endif %} · <a href="{{ pro.source_url }}" target="_blank" rel="noopener nofollow">Source</a>{% if pro.license.startswith('CC') %} · Markers added{% if pro.mirror %} and photo mirrored{% endif %} by TennisAC{% elif pro.mirror %} · Photo mirrored{% endif %}</p>
+{% endmacro %}
 {% if vs and vs.missing %}
 <section class="vs-section" style="padding:34px 0">
   <div class="wrap">
     <h2 style="font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(28px,5vw,38px);margin:0 0 4px">You vs the pros</h2>
-    <p style="color:var(--muted);font-size:14.5px;line-height:1.6;margin:0;max-width:640px">No pro photo matches this moment of your swing yet, so there's no side-by-side this time. TennisAC only compares the same moment (your contact with a pro's contact, your trophy position with a pro's), and more pro photos are on the way.</p>
+    <p style="color:var(--muted);font-size:14.5px;line-height:1.6;margin:0;max-width:640px">{% if shot_type == 'serve' %}TennisAC couldn't follow a whole serve clearly enough in this video to split it into stages, so there's no side-by-side this time. Film from the side or from behind with your whole body in view, and include the full serve, from your starting stance to landing.{% else %}No pro photo matches this moment of your swing yet, so there's no side-by-side this time. TennisAC only compares the same moment (your contact with a pro's contact, your finish with a pro's), and more pro photos are on the way.{% endif %}</p>
   </div>
 </section>
-{% elif vs %}{% set pro = vs.pro %}
+{% elif vs %}
 <style>
   .vs-section{padding:34px 0}
   .vs-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(28px,5vw,38px);letter-spacing:-.01em;margin:0 0 4px}
@@ -41,40 +62,55 @@
   .vs-lock-card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;gap:12px}
   .vs-lock-card p{margin:0;max-width:420px;color:var(--ink);font-weight:600;font-size:15px;line-height:1.5;background:rgba(255,255,255,.92);border-radius:14px;padding:12px 16px}
   .vs-lock-card a{font-weight:700;color:#fff;background:var(--accent);border-radius:999px;padding:11px 20px;text-decoration:none}
+  .vs-stage{margin:30px 0 0}
+  .vs-stage h3{display:flex;align-items:baseline;gap:10px;font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:clamp(21px,3.6vw,26px);margin:0 0 10px}
+  .vs-stage h3 span{color:var(--accent)}
+  .vs-stage .vs-angle{margin:-2px 0 10px;font-size:12.5px}
+  .vs-none{background:#111;border-radius:18px;color:rgba(255,255,255,.75);display:flex;align-items:center;justify-content:center;text-align:center;padding:22px;font-size:13.5px;line-height:1.5;min-height:180px}
 </style>
 <section class="vs-section">
   <div class="wrap">
+    {% if vs.stages %}
+    {% set goal_pros = vs.stages | selectattr('pro') | map(attribute='pro') | selectattr('is_goal') | list %}
+    <h2 class="vs-title">Your serve vs the pros, <em>stage by stage</em></h2>
+    <p class="vs-sub">{% if vs.goal and goal_pros %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photos of {{ vs.goal }} yet, so here are other pros. {% endif %}Each stage of your serve from this video next to a pro at the same stage, measured the same way. Angles are approximate.</p>
+    {% for st in vs.stages %}
+    <div class="vs-stage">
+      <h3><span>{{ loop.index }}</span>{{ st.title }}</h3>
+      {% if st.you and st.pro and st.pro.other_angle %}<p class="vs-angle">This photo was taken from a different angle than your video, so compare the measurements more than the picture.</p>{% endif %}
+      <div class="vs-grid">
+        {% if st.you %}
+        {{ panel('You', st.you.image, 'You at the ' ~ st.title | lower ~ ', with numbered markers', st.you.callouts, st.you.result_good, st.you.result) }}
+        {% else %}
+        <div class="vs-none">TennisAC couldn't see this stage clearly in your video. Filming from the side or from behind, with your whole body in view, helps.</div>
+        {% endif %}
+        {% if st.pro %}{{ pro_panel(st.pro) }}{% else %}<div class="vs-none">No pro photo of this stage yet.</div>{% endif %}
+      </div>
+      {% if st.pro %}{{ credit(st.pro) }}{% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    {% set pro = vs.pro %}
     <h2 class="vs-title">You vs <em>{{ pro.pro_name }}</em></h2>
     {% if vs.you %}
     <p class="vs-sub">{% if vs.goal and pro.is_goal %}Your goal: play like {{ vs.goal }}. {% elif vs.goal %}No photo of {{ vs.goal }} yet, so here's {{ pro.pro_name }}. {% endif %}Your {{ pro.moment_name }} from this video next to {{ pro.pro_name }}'s at {{ pro.tournament }}, measured the same way. Angles are approximate.</p>
     {% if pro.other_angle %}<p class="vs-angle">This photo was taken from a different angle than your video, so compare the measurements more than the picture. Filming from the side or from behind gives the closest match.</p>{% endif %}
     <div class="vs-grid">
-      {% for side in ({'name': 'You', 'image': vs.you.image, 'callouts': vs.you.callouts, 'good': vs.you.result_good, 'result': vs.you.result},
-                      {'name': pro.pro_name, 'image': url_for('pro_photo_image', photo_id=pro.id, mirror=1 if pro.mirror else None), 'callouts': pro.callouts, 'good': pro.result_good, 'result': pro.result}) %}
-      <article class="vs-panel">
-        <div class="vs-head {{ 'good' if side.good else 'bad' }}"><span class="mark" aria-hidden="true">{{ '✓' if side.good else '✕' }}</span>{{ side.name }}</div>
-        <img class="vs-img" src="{{ side.image }}" alt="{{ side.name }} at the {{ pro.moment_name }}, with numbered markers">
-        <ol class="vs-calls">
-          {% for c in side.callouts %}
-          <li><span class="vs-num {{ 'good' if c.good else 'bad' }}" aria-label="{{ 'Good' if c.good else 'Needs work' }}">{{ c.n }}</span>
-              <div><b>{{ c.title }}</b><span>{{ c.detail }}</span></div></li>
-          {% endfor %}
-        </ol>
-        <p class="vs-result {{ 'good' if side.good else 'bad' }}"><b>RESULT:</b> {{ side.result }}</p>
-      </article>
-      {% endfor %}
+      {{ panel('You', vs.you.image, 'You at the ' ~ pro.moment_name ~ ', with numbered markers', vs.you.callouts, vs.you.result_good, vs.you.result) }}
+      {{ pro_panel(pro) }}
     </div>
     {% else %}
     <div class="vs-lock">
       <div class="blur" aria-hidden="true"></div>
       <div class="blur" aria-hidden="true" style="background:center/cover url('{{ url_for('pro_photo_image', photo_id=pro.id) }}')"></div>
       <div class="vs-lock-card">
-        <p>See your {{ pro.moment_name }} side by side with {{ pro.pro_name }}'s, marked and measured the same way.</p>
+        <p>{% if shot_type == 'serve' %}See every stage of your serve side by side with the pros', from your starting stance to landing, marked and measured the same way.{% else %}See your {{ pro.moment_name }} side by side with {{ pro.pro_name }}'s, marked and measured the same way.{% endif %}</p>
         <a href="{{ url_for('pricing') }}">See Ace</a>
       </div>
     </div>
     {% endif %}
-    <p class="vs-credit">{{ pro.pro_name }} photo: {{ pro.photographer }}, {{ pro.tournament }}, {{ pro.event_date }} · {% if pro.license == 'Written permission' %}Used with permission{% else %}{{ pro.license }}{% endif %} · <a href="{{ pro.source_url }}" target="_blank" rel="noopener nofollow">Source</a>{% if pro.license.startswith('CC') %} · Markers added{% if pro.mirror %} and photo mirrored{% endif %} by TennisAC{% elif pro.mirror %} · Photo mirrored{% endif %}</p>
+    {{ credit(pro) }}
+    {% endif %}
   </div>
 </section>
 {% endif %}

@@ -27,8 +27,9 @@ import psycopg2.pool
 from analysis.video_processor import process_video
 from analysis.pose_analysis import generate_feedback, build_phases, find_mistakes, SCORING_VERSION
 from analysis.progress import progress_summary, WINDOW, MEANINGFUL_CHANGE
-from analysis.vs_pro import (VS_SHOTS, MOMENTS, MOMENT_NAMES, measure as measure_contact, result_line, moment_ok,
-                             draw as draw_contact, read_frame, facing_angle, angle_gap)
+from analysis.vs_pro import (VS_SHOTS, MOMENTS, MOMENT_NAMES, SERVE_STAGES, STAGE_TITLES, measure as measure_contact,
+                             result_line, moment_ok, draw as draw_contact, mirror as mirror_marked, read_frames,
+                             facing_angle, angle_gap)
 from analysis.swing_analysis import detect_pose_image
 from analysis.greats import GREAT_COACHES, QUOTE_TOPICS, find_quotes, explain_quotes
 from analysis.coach_review import clean_review, summarize, agreement, VERDICT_LABELS, OVERALL_VERDICTS
@@ -1187,7 +1188,7 @@ def analyze():
                 print("[TennisAC] Ball physics failed on /analyze:\n" + traceback.format_exc())
                 ball_physics = None
             timing['ball'] = round(time.time() - started - timing['pose'], 1)
-        you_vs = pro_photo = None
+        you_vs = pro_photo = stages = None
         if not metrics.get('error') and shot_type in VS_SHOTS and metrics.get('key_moments'):
             # A pro photo of a moment this video has (any moment for the
             # teaser), then the player's own frame at that same moment.
@@ -1197,13 +1198,31 @@ def analyze():
             # position is never set next to a pro at contact.
             facings = {m: facing_angle(k['world']) for m, k in metrics['key_moments'].items()
                        if moment_ok(k['pose'], k.get('hand', metrics.get('hitting_hand')), shot_type, m)}
-            pro_photo = find_pro_photo(db, shot_type, user['play_like'], facings if paid else None) if facings or not paid else None
-            db.close()
-            if pro_photo and paid:
+            if paid and shot_type == 'serve':
+                # The serve stage by stage: the player's frame of each stage
+                # next to a pro photo of that same stage.
+                # A pro photo of every stage, even one the video doesn't show
+                # clearly (matched to the camera angle where it does).
+                pros = find_stage_photos(db, shot_type, user['play_like'],
+                                         {s: facings.get(s) for s in SERVE_STAGES})
+                db.close()
                 try:
-                    you_vs = moment_picture(filepath, metrics, shot_type, pro_photo['moment'])
+                    pictures = moment_pictures(filepath, metrics, shot_type, list(facings))
                 except Exception:
-                    print("[TennisAC] You-vs-pro picture failed:\n" + traceback.format_exc(), flush=True)
+                    print("[TennisAC] You-vs-pro pictures failed:\n" + traceback.format_exc(), flush=True)
+                    pictures = {}
+                stages = [{'key': s, 'title': STAGE_TITLES[s], 'you': pictures.get(s), 'pro': pros.get(s)}
+                          for s in SERVE_STAGES]
+                if not any(s['you'] for s in stages):
+                    stages = None
+            else:
+                pro_photo = find_pro_photo(db, shot_type, user['play_like'], facings if paid else None) if facings or not paid else None
+                db.close()
+                if pro_photo and paid:
+                    try:
+                        you_vs = moment_pictures(filepath, metrics, shot_type, [pro_photo['moment']]).get(pro_photo['moment'])
+                    except Exception:
+                        print("[TennisAC] You-vs-pro picture failed:\n" + traceback.format_exc(), flush=True)
     # How long each step took, in Render's logs, to see what makes people wait.
     print(f"[TennisAC] /analyze timing: shot={shot_type} upload={timing['upload_mb']}MB "
           f"pose={timing['pose']}s ball={timing.get('ball', 0)}s fence={fence_view} "
@@ -1266,7 +1285,8 @@ def analyze():
         pro_tips=pro_tips,
         ball_locked=fence_view and not can(user, 'ball_physics'),
         greats=greats,
-        vs=({'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro'))
+        vs=({'stages': stages, 'goal': user['play_like']} if stages
+            else {'you': you_vs, 'pro': pro_photo, 'goal': user['play_like']} if pro_photo and (you_vs or not can(user, 'vs_pro'))
             # No pro photo of the same moment: say so rather than show a mismatch.
             else {'missing': True} if shot_type in VS_SHOTS and can(user, 'vs_pro') else None),
         analyses_left=None if quota['left'] is None else quota['left'] - 1,
@@ -2359,21 +2379,28 @@ def admin_greats_action(quote_id, action):
     db.close()
     return redirect(url_for('admin_greats'))
 
-def moment_picture(filepath, metrics, shot_type, moment):
-    """The player's own frame at a moment of the stroke (contact, trophy or
-    finish), measured and marked up for "You vs the pros". Shown once on
-    the results page and never saved."""
-    key = metrics['key_moments'].get(moment)
-    frame = read_frame(filepath, key['frame']) if key else None
-    if frame is None:
-        return None
-    callouts = measure_contact(key['pose'], key['world'], key.get('hand', metrics.get('hitting_hand')), shot_type, moment)
-    jpg = draw_contact(frame, key['pose'], callouts, shot_type, moment=moment) if callouts else None
-    if not jpg:
-        return None
-    good, line = result_line(callouts, shot_type, moment)
-    return {'image': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode(), 'callouts': callouts,
-            'result_good': good, 'result': line}
+def moment_pictures(filepath, metrics, shot_type, moments):
+    """The player's own frame at each of these moments of the stroke (a
+    serve stage, contact or the finish), measured and marked up for "You vs
+    the pros": {moment: picture}, leaving out any that can't be measured.
+    Shown once on the results page and never saved."""
+    keys = {m: metrics['key_moments'][m] for m in moments if m in metrics['key_moments']}
+    frames = read_frames(filepath, [k['frame'] for k in keys.values()])
+    out = {}
+    for moment, key in keys.items():
+        frame = frames.get(key['frame'])
+        if frame is None:
+            continue
+        callouts = measure_contact(key['pose'], key['world'], key.get('hand', metrics.get('hitting_hand')), shot_type, moment)
+        # A serve has nine of these on the page: a little smaller each.
+        jpg = draw_contact(frame, key['pose'], callouts, shot_type, max_h=560 if len(keys) > 1 else 720,
+                           moment=moment) if callouts else None
+        if not jpg:
+            continue
+        good, line = result_line(callouts, shot_type, moment)
+        out[moment] = {'image': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode(), 'callouts': callouts,
+                       'result_good': good, 'result': line}
+    return out
 
 def find_pro_photo(db, shot_type, play_like, facings=None):
     """The pro photo to show next to the player's video. facings maps each
@@ -2381,6 +2408,24 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
     teaser, which can use any photo). Prefers, in order: the pro the
     player wants to play like, a photo filmed from about the same angle
     (mirrored if that's closer), contact photos."""
+    rows = ranked_pro_photos(db, shot_type, play_like, facings)
+    return finish_pro_photo(db, min(rows, key=lambda r: (r['rank'][0], r['rank'][1], r['moment'] != 'contact', r['rank'][2])),
+                            shot_type) if rows else None
+
+def find_stage_photos(db, shot_type, play_like, facings):
+    """The best pro photo of each moment the video has, by the same
+    preferences as find_pro_photo: {moment: photo}."""
+    best = {}
+    for r in ranked_pro_photos(db, shot_type, play_like, facings):
+        if r['moment'] not in best or r['rank'] < best[r['moment']]['rank']:
+            best[r['moment']] = r
+    return {m: finish_pro_photo(db, r, shot_type) for m, r in best.items()}
+
+def ranked_pro_photos(db, shot_type, play_like, facings=None):
+    """The active pro photos of this shot (of the moments in facings, when
+    given), each with how well it matches: 'rank' sorts best first (the
+    player's own pro, then about the same camera angle, then the
+    smallest angle gap)."""
     rows = db.execute('SELECT id, pro_name, hand, shot_type, moment, tournament, event_date, photographer, source_url, '
                       'license, callouts_json, facing, moment_ok FROM pro_photos WHERE active AND shot_type = %s ORDER BY random()',
                       (shot_type,)).fetchall()
@@ -2388,8 +2433,6 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
     backfill_facing(db, rows)
     # Never a photo that doesn't really show its moment.
     rows = [r for r in rows if r['moment_ok'] is not False]
-    if not rows:
-        return None
     def plain(text):
         # Accents off, so "Swiatek" finds Świątek.
         return ''.join(c for c in unicodedata.normalize('NFKD', text.lower()) if not unicodedata.combining(c)).replace('ł', 'l')
@@ -2401,15 +2444,45 @@ def find_pro_photo(db, shot_type, play_like, facings=None):
     for r in rows:
         player = (facings or {}).get(r['moment'])
         r['angle_gap'], r['mirror'] = angle_gap(player, r['facing']) if player is not None and r['facing'] is not None else (None, False)
-    close = lambda r: r['angle_gap'] is not None and r['angle_gap'] <= SAME_ANGLE
-    photo = min(rows, key=lambda r: (not is_goal(r), not close(r), r['moment'] != 'contact',
-                                     r['angle_gap'] if r['angle_gap'] is not None else 999))
+        r['is_goal'] = is_goal(r)
+        r['other_angle'] = r['angle_gap'] is not None and r['angle_gap'] > SAME_ANGLE
+        r['rank'] = (not r['is_goal'], r['other_angle'] or r['angle_gap'] is None,
+                     r['angle_gap'] if r['angle_gap'] is not None else 999)
+    return rows
+
+def finish_pro_photo(db, photo, shot_type):
+    """A chosen pro photo with its callouts and RESULT line ready to show."""
     photo['callouts'] = json.loads(photo['callouts_json'])
+    if photo['mirror'] and any('at' not in c for c in photo['callouts']):
+        # Added before marker positions were recorded: a mirrored copy
+        # needs them to redraw readable numbers. A starter photo is marked
+        # up again once from its file; any other is shown unmirrored.
+        photo['callouts'] = redraw_starter(db, photo) or photo['callouts']
+        if any('at' not in c for c in photo['callouts']):
+            photo['mirror'] = False
     photo['result_good'], photo['result'] = result_line(photo['callouts'], shot_type, photo['moment'])
     photo['moment_name'] = MOMENT_NAMES[photo['moment']]
-    photo['is_goal'] = is_goal(photo)
-    photo['other_angle'] = photo['angle_gap'] is not None and not close(photo)
     return photo
+
+def redraw_starter(db, photo):
+    """Marks up a starter photo again from its file (recording where each
+    marker sits) and saves it: its callouts, or None if it isn't one."""
+    starter = next((p for p in load_starter_photos() if p['source_url'] == photo['source_url']), None)
+    image = cv2.imread(os.path.join(STARTER_DIR, starter['file'])) if starter else None
+    if image is None:
+        return None
+    scale = min(1.0, 1600 / max(image.shape[:2]))
+    if scale < 1:
+        image = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
+    pose, world = detect_pose_image(image)
+    callouts = measure_contact(pose, world, photo['hand'], photo['shot_type'], photo['moment']) if pose is not None else []
+    jpg = draw_contact(image, pose, callouts, photo['shot_type'], moment=photo['moment']) if callouts else None
+    if not jpg:
+        return None
+    db.execute('UPDATE pro_photos SET image = %s, callouts_json = %s WHERE id = %s',
+               (psycopg2.Binary(jpg), json.dumps(callouts), photo['id']))
+    db.commit()
+    return callouts
 
 # Camera angles this close count as "the same angle" for the side-by-side.
 SAME_ANGLE = 45
@@ -2443,17 +2516,15 @@ PHOTO_MAX_BYTES = 15 * 1024 * 1024
 @app.route('/pro-photo/<int:photo_id>.jpg')
 def pro_photo_image(photo_id):
     db = get_db()
-    row = db.execute('SELECT image FROM pro_photos WHERE id = %s', (photo_id,)).fetchone()
+    row = db.execute('SELECT image, callouts_json FROM pro_photos WHERE id = %s', (photo_id,)).fetchone()
     db.close()
     if not row:
         abort(404)
     data = bytes(row['image'])
     if request.args.get('mirror') == '1':
-        # Flipped left-right so the pro faces the same way as the player.
-        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        if image is not None:
-            ok, jpg = cv2.imencode('.jpg', cv2.flip(image, 1), [cv2.IMWRITE_JPEG_QUALITY, 88])
-            data = jpg.tobytes() if ok else data
+        # Flipped left-right so the pro faces the same way as the player,
+        # with the numbered markers drawn again so they read right.
+        data = mirror_marked(data, json.loads(row['callouts_json'])) or data
     resp = app.response_class(data, mimetype='image/jpeg')
     resp.headers['Cache-Control'] = 'public, max-age=86400'
     return resp
@@ -2489,7 +2560,8 @@ def add_pro_photo(db, data, form):
     if not form.get('verified') and not moment_ok(pose, form['hand'], form['shot_type'], form['moment']):
         return {'contact': "This photo doesn't look like contact. For a serve, the racquet hand should be reaching up and the toss arm down.",
                 'trophy': "This photo doesn't look like the trophy position: the racquet hand should be up by the shoulders or head while the toss arm is up.",
-                'finish': "TennisAC couldn't find the hitting hand in this photo."}[form['moment']]
+                'finish': "TennisAC couldn't find the hitting hand in this photo."}.get(
+            form['moment'], f"This photo doesn't look like the {MOMENT_NAMES[form['moment']]}.")
     db.execute(
         '''INSERT INTO pro_photos (pro_name, hand, shot_type, moment, tournament, event_date, photographer,
                                   source_url, license, permission_note, image, callouts_json, facing, moment_ok)
@@ -2530,6 +2602,7 @@ def admin_pro_photos():
     db.close()
     return render_template('admin_pro_photos.html', user=user, photos=photos, form=form, error=error,
                            licenses=PHOTO_LICENSES, shots=VS_SHOTS, moments=MOMENTS, moment_names=MOMENT_NAMES,
+                           stage_titles=STAGE_TITLES,
                            starters_left=starters_left)
 
 # Starter pro photos that ship with TennisAC (seed/pro_photos/): real

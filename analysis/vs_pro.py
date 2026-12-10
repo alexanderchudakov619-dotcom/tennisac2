@@ -73,10 +73,31 @@ def _trustworthy(pose, torso):
             and np.linalg.norm(pose[L_SHOULDER][:2] - pose[R_SHOULDER][:2]) / torso <= 1.2)
 
 
-# The moments a picture can show, per shot. Most pro photos are taken at
-# the trophy position (serve) or the finish (groundstrokes), not contact.
-MOMENTS = {'serve': ('contact', 'trophy'), 'forehand': ('contact', 'finish'), 'backhand': ('contact', 'finish')}
-MOMENT_NAMES = {'contact': 'contact', 'trophy': 'trophy position', 'finish': 'finish'}
+# The moments a picture can show, per shot. The serve goes stage by stage,
+# in order ('trophy' is the loading phase and 'contact' impact, the two
+# moments TennisAC compared first, so older photos keep their labels).
+SERVE_STAGES = ('initial', 'transfer1', 'toss', 'pre_extension', 'trophy', 'drive', 'contact', 'decel', 'recovery')
+MOMENTS = {'serve': SERVE_STAGES, 'forehand': ('contact', 'finish'), 'backhand': ('contact', 'finish')}
+MOMENT_NAMES = {'contact': 'contact', 'trophy': 'trophy position', 'finish': 'finish',
+                'initial': 'initial position', 'transfer1': 'first weight transfer',
+                'toss': 'second weight transfer and toss', 'pre_extension': 'pre-extension',
+                'drive': 'motion towards the ball', 'decel': 'deceleration',
+                'recovery': 'recovery and preparation for the +1'}
+# Headings for the serve's stages, as coaches name them.
+STAGE_TITLES = {'initial': 'Initial position', 'transfer1': 'First weight transfer',
+                'toss': 'Second weight transfer and toss', 'pre_extension': 'Pre-extension',
+                'trophy': 'Loading phase', 'drive': 'Motion towards the ball', 'contact': 'Impact',
+                'decel': 'Deceleration', 'recovery': 'Recovery and preparation for the +1'}
+
+# Serve-stage cutoffs (degrees, or shoulder widths for the feet), set from
+# the tour photos of each stage in seed/pro_photos.
+STANCE = (0.6, 2.6)     # feet apart, in shoulder widths, set and recovered
+UPRIGHT = 20            # lean as the weight rocks back
+SET_LEAN = 35           # tour players bend forward up to ~30° in their set position
+TOSS_STRAIGHT = 130     # toss arm's elbow on the way up (slightly bent at release)
+TALL_KNEE = 130         # knees not yet bent before the toss arm is up
+SOFT_KNEE = 170         # knees starting to bend
+READY_KNEE = 165        # knees bent in the ready position
 
 # Serve-contact cutoffs, calibrated so tour players photographed at
 # contact come out green: the elbow is slightly bent at impact, the body
@@ -128,7 +149,116 @@ def measure(pose, world, hand, shot_type, moment='contact'):
             if a is not None:
                 knees.append((a, kn))
 
-    if moment == 'trophy':
+    def stance():
+        # Feet apart, in shoulder widths (3D when available, so it doesn't
+        # depend on the camera angle as much).
+        if not _vis(pose, L_ANKLE, R_ANKLE, L_SHOULDER, R_SHOULDER):
+            return None
+        sw = np.linalg.norm(pts[L_SHOULDER] - pts[R_SHOULDER])
+        return float(np.linalg.norm(pts[L_ANKLE] - pts[R_ANKLE]) / sw) if sw else None
+
+    def below_shoulder(w, s):
+        return _vis(pose, w, s) and pose[w][1] > pose[s][1]
+
+    def toss_arm(min_angle, need_high):
+        if arm_ok(tsh, tel, twr):
+            straight = _angle(pts[tsh], pts[tel], pts[twr]) or 0
+            high = pose[twr][1] < pose[NOSE][1] if need_high else pose[twr][1] < pose[tsh][1] + .5 * torso
+            good = straight >= min_angle and high
+            if need_high:
+                add('toss', twr, good, 'Toss arm fully extended up' if good else 'Toss arm not fully extended', _about(straight) + ' at the elbow')
+            else:
+                add('toss', twr, good, 'Toss arm lifting straight' if good else 'Toss arm bent or low', _about(straight) + ' at the elbow')
+
+    def base(good_title):
+        r = stance()
+        if r is not None:
+            good = STANCE[0] <= r <= STANCE[1]
+            add('stance', L_ANKLE if pose[L_ANKLE][2] >= pose[R_ANKLE][2] else R_ANKLE, good,
+                good_title if good else ('Feet too close together' if r < STANCE[0] else 'Stance too wide'),
+                f'feet about {r:.1f}× shoulder width apart')
+
+    def upright(limit, good_title, bad_title):
+        add('balance', sh, lean <= limit, good_title if lean <= limit else bad_title, _about(lean) + ' of lean')
+
+    if moment in ('initial', 'transfer1'):
+        base('Feet about shoulder-width apart')
+        if _vis(pose, wr, twr, L_SHOULDER, R_SHOULDER):
+            good = below_shoulder(wr, sh) and below_shoulder(twr, tsh)
+            add('arms', twr, good, ('Hands low and relaxed' if moment == 'initial' else 'Arms dropping together') if good
+                else 'Hands up early', 'both hands below the shoulders' if good else 'a hand above the shoulder')
+        if moment == 'initial':
+            upright(SET_LEAN, 'Set and balanced', 'Leaning off balance')
+        else:
+            upright(UPRIGHT, 'Balanced and upright', 'Leaning off balance')
+        if knees:
+            knee, joint = min(knees)
+            good = knee >= TALL_KNEE
+            add('legs', joint, good, 'Legs relaxed' if good else 'Crouching early', _about(knee) + ' at the knee')
+    elif moment == 'toss':
+        toss_arm(TOSS_STRAIGHT, False)
+        base('Feet set under the body')
+        upright(25, 'Body tall, weight moving forward', 'Leaning off balance')
+        if knees:
+            knee, joint = min(knees)
+            good = knee >= TALL_KNEE
+            add('legs', joint, good, 'Legs still tall' if good else 'Bending too early', _about(knee) + ' at the knee')
+    elif moment == 'pre_extension':
+        toss_arm(150, True)
+        if knees:
+            knee, joint = min(knees)
+            good = knee <= SOFT_KNEE
+            add('legs', joint, good, 'Knees starting to bend' if good else 'Legs still straight', _about(knee) + ' at the knee')
+        if _vis(pose, L_SHOULDER, R_SHOULDER):
+            dx, dy = pose[sh][0] - pose[tsh][0], pose[sh][1] - pose[tsh][1]
+            tilt = math.degrees(math.atan2(dy, abs(dx) or 1e-6))
+            good = tilt >= 5
+            add('tilt', tsh, good, 'Shoulders tilting up toward the toss' if good else 'Shoulders level', _about(max(0, tilt)) + ' of tilt')
+    elif moment == 'drive':
+        # Racquet dropping behind, elbow up, legs driving up.
+        if arm_ok(sh, el, wr):
+            good = pose[el][1] <= pose[sh][1] + .35 * torso
+            add('elbow', el, good, 'Elbow up, racquet dropping behind' if good else 'Elbow low, pushing the racquet',
+                'elbow at shoulder height or above' if good else 'elbow below the shoulder')
+        if knees:
+            knee, joint = max(knees)
+            good = knee >= 135
+            add('legs', joint, good, 'Legs driving up' if good else 'Still crouched, no leg drive', _about(knee) + ' at the knee')
+        good = lean <= SERVE_LEAN
+        add('body', sh, good, 'Body going up to the ball' if good else 'Bent over early', _about(lean) + ' of lean')
+    elif moment == 'decel':
+        # Arm swinging down across the body, the body folding forward over
+        # the front leg, landing on a bent knee (the planted leg, the one
+        # with the lower foot: the back leg kicks up behind).
+        if _vis(pose, wr, sh) and _limb_ok(pose, el, wr, 'forearm', torso):
+            good = below_shoulder(wr, sh)
+            add('arm', wr, good, 'Racquet arm swinging down across' if good else 'Arm stopped high, swing cut short',
+                'full swing down' if good else 'the hand is still above the shoulder')
+        good = lean >= 15
+        add('body', sh, good, 'Body folding over the front leg' if good else 'Stood up straight after contact',
+            _about(lean) + ' of lean')
+        if knees:
+            planted = max(knees, key=lambda k: pose[L_ANKLE if k[1] == L_KNEE else R_ANKLE][1])
+            knee, joint = planted
+            good = knee <= 165
+            add('legs', joint, good, 'Landing on a bent knee' if good else 'Landing on a straight leg', _about(knee) + ' at the knee')
+    elif moment == 'recovery':
+        r = stance()
+        if r is not None:
+            good = r >= 1.0
+            add('stance', L_ANKLE if pose[L_ANKLE][2] >= pose[R_ANKLE][2] else R_ANKLE, good,
+                'Wide, balanced base' if good else 'Feet close together', f'feet about {r:.1f}× shoulder width apart')
+        if knees:
+            knee, joint = min(knees)
+            good = knee <= READY_KNEE
+            add('legs', joint, good, 'Knees bent, ready to move' if good else 'Standing up straight', _about(knee) + ' at the knee')
+        if _vis(pose, wr, L_HIP, R_HIP):
+            good = pose[wr][1] < hip_mid[1] + .3 * torso
+            add('racquet', wr, good, 'Racquet up in front' if good else 'Racquet down by the side',
+                'ready for the next ball' if good else 'slow to react to the return')
+        # Bent forward from the hips in the ready position is normal.
+        upright(45, 'Balanced, weight forward', 'Off balance after landing')
+    elif moment == 'trophy':
         # Toss arm up and straight, legs loaded, shoulders tilted up toward
         # the toss. (No hitting-elbow check: in photos of tour players at
         # the toss, the hitting elbow is usually still below the shoulder,
@@ -199,7 +329,9 @@ def measure(pose, world, hand, shot_type, moment='contact'):
                 knee, joint = min(knees)
                 good = knee <= 165
                 add('legs', joint, good, 'Knees flexed and loaded' if good else 'Standing tall, legs straight', _about(knee) + ' at the knee')
-    return out if len(out) >= MIN_CALLOUTS else []
+    # The serve's other stages have fewer things to check, so two clear
+    # ones are enough there.
+    return out if len(out) >= (MIN_CALLOUTS if moment in ('contact', 'trophy', 'finish') else 2) else []
 
 
 # What each problem costs, by callout, for the RESULT bar.
@@ -207,10 +339,19 @@ RESULT_BAD = {
     'height': 'less height', 'arm': 'less power', 'body': 'less upward drive', 'legs': 'less leg power',
     'toss': 'a less reliable toss', 'tilt': 'less upward reach',
     'finish': 'less racquet speed', 'balance': 'less balance',
+    'stance': 'a less stable base', 'arms': 'less rhythm', 'elbow': 'less racquet speed',
+    'racquet': 'a slower first step',
 }
 RESULT_GOOD = {
     ('serve', 'contact'): 'More height, more power, more margin.',
     ('serve', 'trophy'): 'Loaded and ready: more height and power to come.',
+    ('serve', 'initial'): 'Set and balanced: a repeatable start.',
+    ('serve', 'transfer1'): 'Smooth rhythm into the toss.',
+    ('serve', 'toss'): 'A steady lift: a more reliable toss.',
+    ('serve', 'pre_extension'): 'Fully extended: ready to load.',
+    ('serve', 'drive'): 'Driving up to the ball: more racquet speed.',
+    ('serve', 'decel'): 'Full swing, safe landing: more speed, less strain.',
+    ('serve', 'recovery'): 'Balanced and ready for the +1.',
     ('forehand', 'contact'): 'Clean contact, more power and control.',
     ('backhand', 'contact'): 'Clean contact, more power and control.',
     ('forehand', 'finish'): 'Full, balanced finish: more speed and control.',
@@ -252,12 +393,22 @@ def moment_ok(pose, hand, shot_type, moment):
             if None in hs:
                 return False
             return max(hs) >= 0.5 and min(hs) <= -0.3
-        if None in hs:
-            return False
-        top, other = max(hs), min(hs)
         if moment == 'trophy':
-            return top >= 0.3 and other > -0.7
-        return False
+            if None in hs:
+                return False
+            return max(hs) >= 0.3 and min(hs) > -0.7
+        # The far arm is often hidden side-on: go by the hands that show.
+        seen = [x for x in hs if x is not None]
+        if not seen:
+            return False
+        top = max(seen)
+        # The other stages: before the toss and after landing both hands
+        # are below the head; the toss arm is at least at the shoulders on
+        # its way up and fully up at the pre-extension; one hand is still
+        # up while the racquet drops; neither is high in the deceleration.
+        return {'initial': top < 0, 'transfer1': top < 0, 'recovery': top < 0,
+                'toss': top >= -0.4, 'pre_extension': top >= 0.3, 'drive': top >= -0.4,
+                'decel': top < 0.3}.get(moment, False)
     if moment == 'contact':
         h = height(hit)
         return h is not None and h < 0
@@ -304,9 +455,23 @@ def result_line(callouts, shot_type, moment='contact'):
     return False, (', '.join(words).capitalize() + ', higher error risk.') if words else 'Room to improve.'
 
 
+def _marker(img, x, y, c):
+    """A numbered marker, green or red, sized to the picture."""
+    t = max(2, int(round(img.shape[0] / 240)))
+    r = 7 * t
+    cv2.circle(img, (x, y), r + 2, (255, 255, 255), -1, cv2.LINE_AA)
+    cv2.circle(img, (x, y), r, GOOD if c['good'] else BAD, -1, cv2.LINE_AA)
+    label = str(c['n'])
+    size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX, .45 * t, max(1, t // 2 + 1))
+    cv2.putText(img, label, (x - size[0] // 2, y + size[1] // 2), cv2.FONT_HERSHEY_DUPLEX, .45 * t,
+                (255, 255, 255), max(1, t // 2 + 1), cv2.LINE_AA)
+
+
 def draw(image, pose, callouts, shot_type, max_h=720, moment='contact'):
     """The picture cropped around the player, with the skeleton and a
-    numbered marker on each callout's joint. Returns JPEG bytes."""
+    numbered marker on each callout's joint. Returns JPEG bytes, and notes
+    where each marker sits on each callout ('at': share of the width and
+    height) so a mirrored copy can redraw them readable (see mirror)."""
     pose = np.asarray(pose, dtype=float)
     h, w = image.shape[:2]
     seen = pose[pose[:, 2] >= 0.3][:, :2]
@@ -335,26 +500,48 @@ def draw(image, pose, callouts, shot_type, max_h=720, moment='contact'):
             cv2.line(crop, pt(a), pt(b), (255, 255, 255), t, cv2.LINE_AA)
     for c in callouts:
         x, y = pt(c['joint'])
-        r = 7 * t
-        cv2.circle(crop, (x, y), r + 2, (255, 255, 255), -1, cv2.LINE_AA)
-        cv2.circle(crop, (x, y), r, GOOD if c['good'] else BAD, -1, cv2.LINE_AA)
-        label = str(c['n'])
-        size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX, .45 * t, max(1, t // 2 + 1))
-        cv2.putText(crop, label, (x - size[0] // 2, y + size[1] // 2), cv2.FONT_HERSHEY_DUPLEX, .45 * t,
-                    (255, 255, 255), max(1, t // 2 + 1), cv2.LINE_AA)
+        _marker(crop, x, y, c)
+        c['at'] = [round(x / crop.shape[1], 4), round(y / crop.shape[0], 4)]
     ok, jpg = cv2.imencode('.jpg', crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return jpg.tobytes() if ok else None
+
+
+def mirror(jpg, callouts):
+    """A marked-up picture flipped left-right, with its numbered markers
+    drawn again on top so the numbers read the right way round. None when
+    the picture's markers weren't recorded (photos added before 'at')."""
+    if not callouts or any('at' not in c for c in callouts):
+        return None
+    image = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    image = cv2.flip(image, 1)
+    h, w = image.shape[:2]
+    for c in callouts:
+        _marker(image, int(round((1 - c['at'][0]) * w)), int(round(c['at'][1] * h)), c)
+    ok, out = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return out.tobytes() if ok else None
 
 
 def read_frame(video_path, index):
     """Frame `index` of the video, decoded in order (seeking can land on
     the wrong frame with phone codecs)."""
+    return read_frames(video_path, [index]).get(index)
+
+
+def read_frames(video_path, indexes):
+    """Several frames of the video in one pass, decoded in order: {index:
+    frame}, leaving out any the video doesn't have."""
+    want, out = set(indexes), {}
     cap = cv2.VideoCapture(video_path)
     try:
-        for _ in range(index):
-            if not cap.grab():
-                return None
-        ok, frame = cap.read()
-        return frame if ok else None
+        for i in range(max(want, default=-1) + 1):
+            if i in want:
+                ok, frame = cap.read()
+                if ok:
+                    out[i] = frame
+            elif not cap.grab():
+                break
+        return out
     finally:
         cap.release()
